@@ -26,9 +26,20 @@ internal static class Program
     {
         Monitors.MakeDpiAware();
         Console.OutputEncoding = Encoding.UTF8;
-        Console.Title = "PhoneSpeaker — звук на айфон";
-        Console.WriteLine("PhoneSpeaker — звук з ноутбука на айфон");
+        Console.Title = "PhoneSpeaker — екран і звук на айфон";
+        Console.WriteLine("PhoneSpeaker — екран і звук з ноутбука на айфон");
         Console.WriteLine("Щоб вийти, просто закрий це вікно.\n");
+
+        ExitHooks.Install();
+        Console.WriteLine("Перевіряю, чи все встановлено…\n");
+        Setup.EnsureFirewall();
+        if (!Setup.EnsureVbCable())
+        {
+            Console.WriteLine("\nНатисни Enter, щоб вийти.");
+            Console.ReadLine();
+            return;
+        }
+        Setup.EnsureVirtualDisplay();
 
         var device = PickDevice();
         if (device == null)
@@ -38,13 +49,13 @@ internal static class Program
             return;
         }
 
-        Console.WriteLine($"Беру звук з: {device.FriendlyName}");
-        Console.WriteLine("У Мікшері гучності Windows вибери для браузера/плеєра вивід «CABLE Input».\n");
-
+        AudioRouting.Init();
         VirtualScreen.EnableForSession();
         Capture.Start(device);
         WebServer.Start(WebPort);
         PrintWebAddress();
+        Console.WriteLine("Поки це вікно відкрите, звук ноутбука йде на айфон (можна змінити кнопкою ⚙ на айфоні).");
+        Console.WriteLine("Закриєш вікно — звук і всі вікна повернуться на ноутбук.\n");
 
         // Native iOS app over the USB cable (works only if the app is installed).
         new Thread(UsbLoop) { IsBackground = true }.Start();
@@ -379,6 +390,14 @@ internal static class WebServer
                 body = Encoding.UTF8.GetBytes(PlayerPage.Html);
                 status = "200 OK";
                 type = "text/html; charset=utf-8";
+            }
+            else if (path == "/api/state" || path == "/api/allsound")
+            {
+                if (path == "/api/allsound" && query.TryGetValue("on", out var onv))
+                    AudioRouting.Set(onv == "1");
+                body = Encoding.UTF8.GetBytes("{\"allSound\":" + (AudioRouting.AllSound ? "true" : "false") + "}");
+                status = "200 OK";
+                type = "application/json";
             }
             else if (path == "/screens")
             {

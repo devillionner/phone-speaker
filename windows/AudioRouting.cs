@@ -1,0 +1,190 @@
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+
+namespace PhoneSpeaker;
+
+/// "All laptop sound to iPhone" mode: while PhoneSpeaker runs, Windows' default output is VB-CABLE,
+/// and the original speakers are restored on exit or when the mode is switched off.
+internal static class AudioRouting
+{
+    private static readonly object gate = new();
+    private static bool allSound;
+
+    public static bool AllSound
+    {
+        get { lock (gate) return allSound; }
+    }
+
+    public static void Init()
+    {
+        bool wanted = Settings.Get("allsound", "1") == "1";
+        Set(wanted, save: false);
+        ExitHooks.Add(() => { if (AllSound) RestoreSpeakers(); });
+    }
+
+    public static void Set(bool on, bool save = true)
+    {
+        lock (gate)
+        {
+            try
+            {
+                if (on) RouteToCable();
+                else RestoreSpeakers();
+                allSound = on;
+            }
+            catch (Exception ex)
+            {
+                Program.Status("Не вдалося перемкнути звук: " + ex.Message);
+            }
+            if (save) Settings.Set("allsound", on ? "1" : "0");
+        }
+        Program.Status(on
+            ? "Режим: весь звук ноутбука йде на айфон."
+            : "Режим: на айфон йде тільки те, що ти сам направив на «CABLE Input».");
+    }
+
+    private static void RouteToCable()
+    {
+        using var en = new MMDeviceEnumerator();
+        var cable = FindRender(en, isCable: true);
+        if (cable == null) return;
+        var current = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        if (!IsCable(current)) Settings.Set("speakers", current.ID);
+        SetDefault(cable.ID);
+    }
+
+    private static void RestoreSpeakers()
+    {
+        using var en = new MMDeviceEnumerator();
+        var current = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        if (!IsCable(current)) return;
+
+        var savedId = Settings.Get("speakers", "");
+        var target = en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                       .FirstOrDefault(d => d.ID == savedId)
+                     ?? FindRender(en, isCable: false);
+        if (target != null) SetDefault(target.ID);
+    }
+
+    private static MMDevice? FindRender(MMDeviceEnumerator en, bool isCable) =>
+        en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).FirstOrDefault(d => IsCable(d) == isCable);
+
+    private static bool IsCable(MMDevice d) =>
+        d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
+        d.FriendlyName.Contains("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase);
+
+    private static void SetDefault(string deviceId)
+    {
+        var policy = (IPolicyConfig)new PolicyConfigClient();
+        try
+        {
+            for (int role = 0; role < 3; role++) policy.SetDefaultEndpoint(deviceId, role);
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(policy);
+        }
+    }
+
+    [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPolicyConfig
+    {
+        [PreserveSig] int GetMixFormat(IntPtr a, IntPtr b);
+        [PreserveSig] int GetDeviceFormat(IntPtr a, int b, IntPtr c);
+        [PreserveSig] int ResetDeviceFormat(IntPtr a);
+        [PreserveSig] int SetDeviceFormat(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int GetProcessingPeriod(IntPtr a, int b, IntPtr c, IntPtr d);
+        [PreserveSig] int SetProcessingPeriod(IntPtr a, IntPtr b);
+        [PreserveSig] int GetShareMode(IntPtr a, IntPtr b);
+        [PreserveSig] int SetShareMode(IntPtr a, IntPtr b);
+        [PreserveSig] int GetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int SetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int role);
+        [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int visible);
+    }
+
+    [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+    private class PolicyConfigClient
+    {
+    }
+}
+
+/// Tiny key=value settings file in %APPDATA%\PhoneSpeaker.
+internal static class Settings
+{
+    private static readonly object gate = new();
+    private static readonly string FilePath =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhoneSpeaker", "settings.txt");
+
+    public static string Get(string key, string fallback)
+    {
+        lock (gate) return Load().TryGetValue(key, out var v) ? v : fallback;
+    }
+
+    public static void Set(string key, string value)
+    {
+        lock (gate)
+        {
+            var all = Load();
+            all[key] = value;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                File.WriteAllLines(FilePath, all.Select(kv => kv.Key + "=" + kv.Value));
+            }
+            catch { /* ignore */ }
+        }
+    }
+
+    private static Dictionary<string, string> Load()
+    {
+        var d = new Dictionary<string, string>();
+        try
+        {
+            if (!File.Exists(FilePath)) return d;
+            foreach (var line in File.ReadAllLines(FilePath))
+            {
+                int i = line.IndexOf('=');
+                if (i > 0) d[line[..i]] = line[(i + 1)..];
+            }
+        }
+        catch { /* ignore */ }
+        return d;
+    }
+}
+
+/// Runs cleanup actions once when the console window is closed, Ctrl+C is pressed or the process exits.
+internal static class ExitHooks
+{
+    private delegate bool ConsoleCtrlHandler(int ctrlType);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetConsoleCtrlHandler(ConsoleCtrlHandler handler, bool add);
+
+    private static readonly List<Action> actions = new();
+    private static ConsoleCtrlHandler? handler;
+    private static int ran;
+
+    public static void Install()
+    {
+        handler = _ => { RunAll(); return false; };
+        SetConsoleCtrlHandler(handler, true);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => RunAll();
+    }
+
+    public static void Add(Action a)
+    {
+        lock (actions) actions.Add(a);
+    }
+
+    private static void RunAll()
+    {
+        if (Interlocked.Exchange(ref ran, 1) == 1) return;
+        Action[] copy;
+        lock (actions) copy = actions.ToArray();
+        foreach (var a in copy)
+        {
+            try { a(); } catch { /* best effort */ }
+        }
+    }
+}

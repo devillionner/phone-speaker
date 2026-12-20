@@ -48,10 +48,12 @@ internal static class PlayerPage
   <label>Затримка звуку: <b id="dv">150</b> мс
     <input type="range" id="d" min="0" max="800" step="10" value="150">
   </label>
+  <label><input type="checkbox" id="allsnd" checked> Весь звук ноутбука → на айфон</label>
   <label><input type="checkbox" id="direct"> Прямий режим звуку</label>
   <button class="big" id="go">Почати</button>
   <div class="s" id="st"></div>
-  <p class="h">Якщо звук відстає від картинки — зменш затримку, якщо випереджає або заїкається — збільш.<br>
+  <p class="h">Якщо вимкнути «Весь звук», на айфон іде тільки те, що в Мікшері гучності Windows направлено на «CABLE Input».<br>
+  Якщо звук відстає від картинки — зменш затримку, якщо випереджає або заїкається — збільш.<br>
   Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран без рядка Safari. Поверни телефон горизонтально.</p>
 </div>
 <audio id="out" playsinline></audio>
@@ -73,6 +75,12 @@ direct.onchange = () => { localStorage.setItem('direct', direct.checked ? '1' : 
 showv.onchange = () => { localStorage.setItem('showv', showv.checked ? '1' : '0'); if (started) startVideo(); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
 scr.onchange = () => { localStorage.setItem('scr', scr.value); if (started) startVideo(); };
+const allsnd = $('allsnd');
+fetch('/api/state').then(r => r.json()).then(j => { allsnd.checked = j.allSound; }).catch(() => {});
+allsnd.onchange = () => {
+  fetch('/api/allsound?on=' + (allsnd.checked ? 1 : 0)).then(r => r.json())
+    .then(j => { allsnd.checked = j.allSound; }).catch(() => {});
+};
 $('gear').onclick = () => document.body.classList.toggle('panel');
 cv.onclick = () => document.body.classList.remove('panel');
 
