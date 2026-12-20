@@ -73,7 +73,7 @@ internal static class WindowAudioRouter
                 var cableId = AudioRouting.CableRenderId();
 
                 // Browsers and many apps play sound from helper processes with the same .exe — find them too.
-                var audioPids = want.Count == 0 ? new Dictionary<string, HashSet<int>>() : AudioSessionPids(want.Keys);
+                var audioPids = want.Count == 0 ? new Dictionary<string, HashSet<int>>() : AudioSessionPids(want);
 
                 lock (gate)
                 {
@@ -121,7 +121,7 @@ internal static class WindowAudioRouter
         {
             foreach (var pid in pids)
             {
-                if (string.Equals(ExePath(pid), exe, StringComparison.OrdinalIgnoreCase) && SetEndpoint(pid, null)) any = true;
+                if (ExePath(pid) != null && SetEndpoint(pid, null)) any = true;
             }
         }
         if (!any)
@@ -131,10 +131,34 @@ internal static class WindowAudioRouter
         }
     }
 
-    /// pids of processes (with one of the given .exe paths) that currently have an audio session on any output.
-    private static Dictionary<string, HashSet<int>> AudioSessionPids(IEnumerable<string> exes)
+    /// Folder that holds an app: the package folder for Store apps, otherwise the .exe's folder.
+    private static string? AppRoot(string exe)
     {
-        var wanted = new HashSet<string>(exes, StringComparer.OrdinalIgnoreCase);
+        var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (exe.StartsWith(win + "\\", StringComparison.OrdinalIgnoreCase)) return null; // never group system processes
+        const string store = "\\WindowsApps\\";
+        int i = exe.IndexOf(store, StringComparison.OrdinalIgnoreCase);
+        if (i >= 0)
+        {
+            int end = exe.IndexOf('\\', i + store.Length);
+            return end > 0 ? exe[..(end + 1)] : null;
+        }
+        var dir = Path.GetDirectoryName(exe);
+        return dir == null ? null : dir + "\\";
+    }
+
+    /// pids of processes that currently have an audio session and belong to one of the given apps
+    /// (same .exe, or another .exe from the same app folder — e.g. Apple Music plays through AMPLibraryAgent.exe).
+    private static Dictionary<string, HashSet<int>> AudioSessionPids(Dictionary<string, int> windows)
+    {
+        var exes = windows.Keys.ToList();
+        var parents = ParentMap();
+        var roots = new List<(string root, string exe)>();
+        foreach (var e in exes)
+        {
+            var r = AppRoot(e);
+            if (r != null) roots.Add((r, e));
+        }
         var result = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -150,9 +174,31 @@ internal static class WindowAudioRouter
                     {
                         int pid = (int)sessions[i].GetProcessID;
                         if (pid == 0) continue;
-                        var exe = ExePath(pid);
-                        if (exe == null || !wanted.Contains(exe)) continue;
-                        if (!result.TryGetValue(exe, out var set)) result[exe] = set = new HashSet<int>();
+                        var sexe = ExePath(pid);
+                        if (sexe == null) continue;
+                        string? owner = exes.FirstOrDefault(x => string.Equals(x, sexe, StringComparison.OrdinalIgnoreCase));
+                        if (owner == null)
+                        {
+                            foreach (var (root, exe) in roots)
+                            {
+                                if (sexe.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { owner = exe; break; }
+                            }
+                        }
+                        if (owner == null)
+                        {
+                            // started by the window's process (child, grandchild, …)
+                            int cur = pid;
+                            for (int depth = 0; depth < 12 && owner == null && parents.TryGetValue(cur, out var parent) && parent != 0 && parent != cur; depth++)
+                            {
+                                foreach (var (exe, wpid) in windows)
+                                {
+                                    if (wpid == parent) { owner = exe; break; }
+                                }
+                                cur = parent;
+                            }
+                        }
+                        if (owner == null) continue;
+                        if (!result.TryGetValue(owner, out var set)) result[owner] = set = new HashSet<int>();
                         set.Add(pid);
                     }
                 }
@@ -162,6 +208,46 @@ internal static class WindowAudioRouter
         catch { /* ignore */ }
         return result;
     }
+
+    private static Dictionary<int, int> ParentMap()
+    {
+        var map = new Dictionary<int, int>();
+        var snap = CreateToolhelp32Snapshot(0x2 /*TH32CS_SNAPPROCESS*/, 0);
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return map;
+        try
+        {
+            var pe = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
+            if (Process32First(snap, ref pe))
+            {
+                do { map[(int)pe.th32ProcessID] = (int)pe.th32ParentProcessID; }
+                while (Process32Next(snap, ref pe));
+            }
+        }
+        finally
+        {
+            CloseHandle(snap);
+        }
+        return map;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll")] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")] private static extern bool Process32First(IntPtr snap, ref PROCESSENTRY32 pe);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] private static extern bool Process32Next(IntPtr snap, ref PROCESSENTRY32 pe);
 
     private static int LivePid(string exe, int preferred)
     {
