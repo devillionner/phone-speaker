@@ -149,6 +149,49 @@ internal static class DisplayLayout
         }
     }
 
+    /// Picks the virtual monitor's resolution closest to the given aspect ratio (width / height) — so the picture
+    /// fills the phone's screen. Returns the new size, or null if nothing changed.
+    public static (int w, int h)? FitAspect(double aspect)
+    {
+        try
+        {
+            var (primary, virt, attached) = FindDevices();
+            if (primary == null || virt == null || !attached || aspect < 0.3 || aspect > 4) return null;
+            var vm = NewDevMode();
+            if (!EnumDisplaySettings(virt, ENUM_CURRENT_SETTINGS, ref vm)) return null;
+
+            var modes = new List<(int w, int h)>();
+            for (int i = 0; i < 4000; i++)
+            {
+                var m = NewDevMode();
+                if (!EnumDisplaySettings(virt, i, ref m)) break;
+                if (m.dmPelsWidth >= 1024 && m.dmPelsHeight >= 600 && m.dmPelsWidth <= 2560 && !modes.Contains((m.dmPelsWidth, m.dmPelsHeight)))
+                    modes.Add((m.dmPelsWidth, m.dmPelsHeight));
+            }
+            if (modes.Count == 0) return null;
+            var best = modes
+                .OrderBy(m => Math.Abs(Math.Log(m.w / (double)m.h / aspect)))
+                .ThenBy(m => Math.Abs(m.h - 1080))
+                .First();
+            if (best.w == vm.dmPelsWidth && best.h == vm.dmPelsHeight) return null;
+
+            var pm = NewDevMode();
+            EnumDisplaySettings(primary, ENUM_CURRENT_SETTINGS, ref pm);
+            vm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+            vm.dmPelsWidth = best.w;
+            vm.dmPelsHeight = best.h;
+            vm.dmPositionX = pm.dmPositionX + pm.dmPelsWidth;
+            vm.dmPositionY = pm.dmPositionY;
+            if (ChangeDisplaySettingsEx(virt, ref vm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero) != 0) return null;
+            ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+            return best;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// Removes the virtual monitor from the desktop (like "Disconnect this display"); windows move to the laptop screen.
     public static void DetachVirtual()
     {

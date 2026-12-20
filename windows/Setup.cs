@@ -36,6 +36,7 @@ internal static class Setup
         var vdd = VirtualScreen.FindDevice();
         if (vdd == null) missing.Add("віртуальний екран");
         else if (!vdd.Value.enabled) missing.Add("увімкнути віртуальний екран");
+        if (vdd != null && !VirtualScreen.HasPhoneResolutions()) missing.Add("розміри екрана під телефони");
         if (!FirewallOk()) missing.Add("дозвіл у брандмауері");
         return missing;
     }
@@ -66,6 +67,7 @@ internal static class Setup
         bool cable = EnsureVbCable();
         EnsureVirtualDisplay();
         VirtualScreen.EnableDevice();
+        VirtualScreen.EnsurePhoneResolutions();
         if (!cable) return 2;
         Log.Write("Готово ✅ Це вікно закриється само.");
         return 0;

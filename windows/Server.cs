@@ -180,6 +180,16 @@ internal static class WebServer
                 status = "200 OK";
                 type = "application/json";
             }
+            else if (path == "/api/fit")
+            {
+                double a = query.TryGetValue("a", out var av) && double.TryParse(av, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var ad) ? ad : 0;
+                var r = DisplayLayout.FitAspect(a);
+                if (r != null) Program.Status($"Другий екран підлаштовано під пристрій: {r.Value.w}×{r.Value.h}");
+                body = Encoding.UTF8.GetBytes(r == null ? "{\"changed\":false}" : $"{{\"changed\":true,\"w\":{r.Value.w},\"h\":{r.Value.h}}}");
+                status = "200 OK";
+                type = "application/json";
+            }
             else if (path == "/api/caps")
             {
                 body = Encoding.UTF8.GetBytes("{\"h264\":" + (Ffmpeg.Ready ? "true" : "false") + "}");

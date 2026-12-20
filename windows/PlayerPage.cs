@@ -28,9 +28,9 @@ internal static class PlayerPage
     padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}
   #handle{position:fixed;left:max(2px,calc(env(safe-area-inset-left) + 2px));top:50%;transform:translateY(-50%);
     width:30px;height:110px;z-index:3;display:none;touch-action:none;-webkit-tap-highlight-color:transparent}
-  #handle::after{content:'';position:absolute;left:11px;top:0;bottom:0;width:5px;border-radius:3px;background:rgba(255,255,255,.32)}
+  #handle::after{content:'';position:absolute;left:11px;top:0;bottom:0;width:5px;border-radius:3px;background:rgba(255,255,255,.14)}
   body.on #handle{display:block}
-  body.menu #handle::after{background:rgba(255,255,255,.75)}
+  body.menu #handle::after{background:rgba(255,255,255,.55)}
   #menu{position:fixed;left:calc(max(2px,env(safe-area-inset-left) + 2px) + 34px);top:50%;transform:translateY(-50%);z-index:3;
     display:none;flex-direction:column;gap:4px;background:rgba(28,28,28,.94);border:1px solid #3a3a3a;border-radius:16px;padding:6px;max-width:70vw}
   body.on.menu #menu{display:flex}
@@ -132,6 +132,10 @@ internal static class PlayerPage
   </div>
 
   <div class="row full">
+    <label class="chk"><input type="checkbox" id="fill"> Заповнити весь екран (обрізати краї картинки)</label>
+  </div>
+
+  <div class="row full">
     <label class="chk"><input type="checkbox" id="touch" checked> Керування дотиком (тап — клік, утримання — правий клік, свайп — прокрутка)</label>
   </div>
 
@@ -164,10 +168,15 @@ d.value = localStorage.getItem('adjust') || 0;
 dv.textContent = d.value;
 q.value = localStorage.getItem('q') || '1280';
 touch.checked = localStorage.getItem('touch') !== '0';
+const fill = $('fill');
+fill.checked = localStorage.getItem('fill') === '1';
+function applyFill() { cv.style.objectFit = fill.checked ? 'cover' : 'contain'; }
+applyFill();
+fill.onchange = () => { localStorage.setItem('fill', fill.checked ? '1' : '0'); applyFill(); };
 d.oninput = () => { dv.textContent = d.value; localStorage.setItem('adjust', d.value); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
 touch.onchange = () => localStorage.setItem('touch', touch.checked ? '1' : '0');
-show.onchange = () => { localStorage.setItem('show', show.value); sendMode(); if (started) startVideo(); };
+show.onchange = () => { localStorage.setItem('show', show.value); sendMode(); if (started) { startVideo(); lastFitAspect = 0; setTimeout(fitScreen, 600); } };
 $('done').onclick = () => document.body.classList.remove('panel');
 
 // side handle → small menu (stays clear of the Dynamic Island / notch via the safe-area insets)
@@ -316,6 +325,7 @@ $('go').onclick = async () => {
   sendMode();
   connectAudio();
   startVideo();
+  setTimeout(fitScreen, 600);
   setInterval(tick, 500);
   setInterval(pollApp, 1000);
 };
@@ -352,6 +362,25 @@ function play(ab) {
   audioLag = audioLag == null ? lag : audioLag * 0.95 + lag * 0.05;
   playHead += n / RATE;
 }
+
+// ---------- make the second screen the same shape as this device (no black bars) ----------
+let fitTimer = null, lastFitAspect = 0;
+function deviceAspect() {
+  const landscapeNow = innerWidth > innerHeight;
+  if (landscapeNow) return innerWidth / innerHeight;                 // what is visible right now
+  const a = Math.max(screen.width, screen.height), b = Math.min(screen.width, screen.height);
+  return a / b;                                                      // held upright: assume it will be turned
+}
+function fitScreen() {
+  if (!started || !showVideo() || show.value === '0') return;        // only the virtual (second) screen
+  const a = deviceAspect();
+  if (Math.abs(a - lastFitAspect) < 0.02) return;
+  lastFitAspect = a;
+  fetch(withKey('/api/fit?a=' + a.toFixed(3))).then(r => r.json()).then(j => {
+    if (j.changed) setTimeout(() => startVideo(), 1200);             // the screen size changed: restart the picture
+  }).catch(() => {});
+}
+addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitScreen, 900); });
 
 // ---------- video: [1 byte type][8 bytes capture time][data]; type 0 = JPEG, 1 = H.264, 2 = H.264 keyframe ----------
 let decoder = null, needKey = true;
@@ -458,7 +487,7 @@ let tStart = null, tMoved = false, lastY = 0, lpTimer = null;
 function toPicture(x, y) {
   const r = cv.getBoundingClientRect(), cw = cv.width, ch = cv.height;
   if (!cw || !ch) return null;
-  const sc = Math.min(r.width / cw, r.height / ch), w = cw * sc, h = ch * sc;
+  const sc = (fill.checked ? Math.max : Math.min)(r.width / cw, r.height / ch), w = cw * sc, h = ch * sc;
   const nx = (x - r.left - (r.width - w) / 2) / w, ny = (y - r.top - (r.height - h) / 2) / h;
   return (nx < 0 || ny < 0 || nx > 1 || ny > 1) ? null : { nx, ny };
 }
