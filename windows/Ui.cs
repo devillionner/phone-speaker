@@ -11,7 +11,7 @@ internal static class Log
     private static readonly List<string> history = new();
     private static Action<string>? sink;
     private static string last = "";
-    private static readonly string FilePath =
+    public static readonly string FilePath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneSpeaker", "log.txt");
 
     /// Asks the user a yes/no question (set by the window that is showing).
@@ -91,167 +91,173 @@ internal static class AppIcon
     }
 }
 
+/// Work OS look: near-black field with blue light, glass cards, white pill for the main action.
 internal static class Theme
 {
-    public static readonly Color Back = Color.FromArgb(24, 24, 24);
-    public static readonly Color Panel = Color.FromArgb(36, 36, 36);
-    public static readonly Color Text = Color.FromArgb(230, 230, 230);
-    public static readonly Color Dim = Color.FromArgb(160, 160, 160);
-    public static readonly Color Green = Color.FromArgb(46, 125, 50);
+    public static readonly Color Field = Color.FromArgb(2, 3, 10);
+    public static readonly Color Back = Color.FromArgb(7, 8, 10);
+    public static readonly Color Panel = Color.FromArgb(19, 20, 24);
+    public static readonly Color Glass = Color.FromArgb(143, 16, 17, 20);
+    public static readonly Color Raised = Color.FromArgb(18, 255, 255, 255);
+    public static readonly Color Line = Color.FromArgb(22, 255, 255, 255);
+    public static readonly Color LineStrong = Color.FromArgb(42, 255, 255, 255);
+    public static readonly Color Text = Color.FromArgb(243, 243, 240);
+    public static readonly Color Ink2 = Color.FromArgb(168, 168, 165);   // ink at 66% on the field
+    public static readonly Color Dim = Color.FromArgb(124, 124, 122);    // ink at 46%
+    public static readonly Color Action = Color.FromArgb(243, 243, 240);
+    public static readonly Color ActionInk = Color.FromArgb(10, 10, 11);
+    public static readonly Color Hot = Color.FromArgb(255, 74, 28);
+    public static readonly Color Ok = Color.FromArgb(34, 212, 122);
+    public static readonly Color Warn = Color.FromArgb(242, 226, 58);
 
-    public static Button MakeButton(string text, bool primary = false) => new()
+    public static string FontFamily { get; } =
+        System.Drawing.FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Display") ? "Segoe UI Variable Display" : "Segoe UI";
+
+    public static Button MakeButton(string text, bool primary = false)
     {
-        Text = text,
-        AutoSize = true,
-        FlatStyle = FlatStyle.Flat,
-        BackColor = primary ? Green : Panel,
-        ForeColor = Color.White,
-        Padding = new Padding(10, 4, 10, 4),
-        Margin = new Padding(0, 0, 8, 0),
-        Cursor = Cursors.Hand,
-    };
+        var b = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? Action : Panel,
+            ForeColor = primary ? ActionInk : Text,
+            Padding = new Padding(14, 6, 14, 6),
+            Margin = new Padding(0, 0, 8, 0),
+            Cursor = Cursors.Hand,
+        };
+        b.FlatAppearance.BorderColor = primary ? Action : Color.FromArgb(40, 41, 45);
+        return b;
+    }
+
+    public static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// Dark title bar in the same colour as the window.
+    public static void DarkTitleBar(IntPtr hwnd, Color caption)
+    {
+        try
+        {
+            int on = 1;
+            DwmSetWindowAttribute(hwnd, 20, ref on, 4);                        // immersive dark mode
+            int c = caption.R | (caption.G << 8) | (caption.B << 16);
+            DwmSetWindowAttribute(hwnd, 35, ref c, 4);                         // caption colour (Windows 11)
+            int t = Text.R | (Text.G << 8) | (Text.B << 16);
+            DwmSetWindowAttribute(hwnd, 36, ref t, 4);                         // caption text
+            int border = 0x001F1B1A;
+            DwmSetWindowAttribute(hwnd, 34, ref border, 4);                    // border
+        }
+        catch { /* older Windows */ }
+    }
+
+    /// Dark menus for the tray and the "⋯" button.
+    public sealed class MenuRenderer : ToolStripProfessionalRenderer
+    {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) => e.Graphics.Clear(Panel);
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using var pen = new Pen(Color.FromArgb(44, 45, 50));
+            e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var b = new SolidBrush(Color.FromArgb(32, 33, 38));
+            using var path = Round(new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2), 6);
+            e.Graphics.FillPath(b, path);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Tag as string == "danger" ? Color.FromArgb(255, 138, 110) : Text;
+            base.OnRenderItemText(e);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using var pen = new Pen(Color.FromArgb(38, 39, 44));
+            int y = e.Item.Height / 2;
+            e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+        }
+    }
+
+    public static ContextMenuStrip MakeMenu()
+    {
+        var m = new ContextMenuStrip
+        {
+            Renderer = new MenuRenderer(),
+            ShowImageMargin = false,
+            Font = new Font(FontFamily, 10F),
+            Padding = new Padding(0, 4, 0, 4),
+        };
+        return m;
+    }
 }
 
-/// Main window: QR code, link, status and log; lives in the tray when minimized.
+/// Main window: one glass card with the QR code, a status line and two buttons. Drawn by hand (Work OS style).
 internal sealed class MainForm : Form
 {
-    private readonly PictureBox qr;
-    private readonly Label state;
-    private readonly Label info;
-    private readonly Label address;
-    private readonly TextBox log;
+    private enum Hit { None, Hide, Copy, More, Url }
+
     private readonly NotifyIcon tray;
-    private readonly Button copy;
-    private bool trayHintShown;
+    private readonly ContextMenuStrip moreMenu;
+    private readonly ToolTip tip = new();
+    private Bitmap? noise;
+    private Image? qrImage;
     private string url = "";
+    private string stateText = "Запускаю…";
+    private bool error;
+    private bool trayHintShown;
+    private DateTime copiedAt = DateTime.MinValue;
+    private int lastViewers = -1;
+    private Hit hover = Hit.None, pressed = Hit.None;
+
+    // layout (pixels, already scaled)
+    private float S = 1;
+    private RectangleF rTitle, rStatus, rCard, rTile, rCaption, rUrl, rHint, rHide, rCopy, rMore;
 
     public event Action? UninstallRequested;
 
-    /// Live info line (connected devices, video mode); polled every second.
-    public Func<string>? InfoProvider;
+    /// Number of connected devices; polled every second.
+    public Func<int>? Viewers;
+
+    private const int W = 392;
 
     public MainForm()
     {
-        Text = "PhoneSpeaker " + Updater.CurrentVersion;
+        Text = "PhoneSpeaker";
         Icon = AppIcon.Get();
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        Font = new Font("Segoe UI", 10F);
-        BackColor = Theme.Back;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Theme.Field;
         ForeColor = Theme.Text;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 760);
-        MinimumSize = new Size(430, 600);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        DoLayout();
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18), BackColor = Theme.Back };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // title
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // state
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));  // qr
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // address
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // info
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // hint
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // log
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // buttons
+        moreMenu = Theme.MakeMenu();
+        moreMenu.Items.Add("Відкрити журнал", null, (_, _) => OpenLog());
+        var remove = new ToolStripMenuItem("Видалити з ПК…", null, (_, _) => UninstallRequested?.Invoke()) { Tag = "danger" };
+        moreMenu.Items.Add(remove);
+        moreMenu.Items.Add(new ToolStripSeparator());
+        moreMenu.Items.Add("Вийти", null, (_, _) => Close());
 
-        var titleRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6), WrapContents = false };
-        titleRow.Controls.Add(new Label
-        {
-            Text = "PhoneSpeaker",
-            Font = new Font("Segoe UI", 16F, FontStyle.Bold),
-            AutoSize = true,
-            Margin = new Padding(0),
-        });
-        titleRow.Controls.Add(new Label
-        {
-            Text = Updater.CurrentVersion,
-            ForeColor = Theme.Dim,
-            AutoSize = true,
-            Margin = new Padding(6, 12, 0, 0),
-        });
-
-        state = new Label { Text = "Запускаю…", AutoSize = true, MaximumSize = new Size(430, 0), Margin = new Padding(0, 0, 0, 8) };
-        qr = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Back };
-        qr.Paint += (_, e) =>
-        {
-            if (qr.Image != null) return;
-            using var pen = new Pen(Theme.Panel, 2) { DashStyle = DashStyle.Dash };
-            int side = Math.Min(qr.Width, qr.Height) - 20;
-            var r = new Rectangle((qr.Width - side) / 2, (qr.Height - side) / 2, side, side);
-            e.Graphics.DrawRectangle(pen, r);
-            TextRenderer.DrawText(e.Graphics, "Готую QR-код…", Font, r, Theme.Dim,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        };
-        address = new Label
-        {
-            AutoSize = true,
-            MaximumSize = new Size(430, 0),
-            ForeColor = Theme.Dim,
-            Font = new Font("Segoe UI", 8.5F),
-            Margin = new Padding(0, 6, 0, 0),
-        };
-        info = new Label
-        {
-            AutoSize = true,
-            MaximumSize = new Size(430, 0),
-            ForeColor = Color.FromArgb(129, 199, 132),
-            Margin = new Padding(0, 6, 0, 0),
-        };
-        var hint = new Label
-        {
-            Text = "1. Наведи камеру телефона на QR-код (телефон і ноутбук — в одній Wi‑Fi мережі).\n" +
-                   "2. Перетягни вікно мишкою за правий край екрана — воно з'явиться на телефоні разом зі звуком.\n" +
-                   "Посилання працює і на інших пристроях: Android, iPad, інший комп'ютер.",
-            AutoSize = true,
-            MaximumSize = new Size(430, 0),
-            ForeColor = Theme.Dim,
-            Margin = new Padding(0, 10, 0, 10),
-        };
-        log = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Dock = DockStyle.Fill,
-            BackColor = Theme.Panel,
-            ForeColor = Theme.Dim,
-            BorderStyle = BorderStyle.None,
-            Font = new Font("Segoe UI", 9F),
-        };
-
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
-        copy = Theme.MakeButton("📋 Скопіювати посилання");
-        copy.Enabled = false;
-        copy.Click += (_, _) =>
-        {
-            if (url.Length == 0) return;
-            try { Clipboard.SetText(url); copy.Text = "✔ Скопійовано"; } catch { /* ignore */ }
-        };
-        var hide = Theme.MakeButton("Сховати в трей", primary: true);
-        hide.Click += (_, _) => HideToTray();
-        var quit = Theme.MakeButton("Вийти");
-        quit.Click += (_, _) => Close();
-        var remove = Theme.MakeButton("Видалити з ПК…");
-        remove.ForeColor = Color.FromArgb(239, 154, 154);
-        remove.Click += (_, _) => UninstallRequested?.Invoke();
-        buttons.Controls.AddRange(new Control[] { hide, copy, quit, remove });
-
-        layout.Controls.Add(titleRow, 0, 0);
-        layout.Controls.Add(state, 0, 1);
-        layout.Controls.Add(qr, 0, 2);
-        layout.Controls.Add(address, 0, 3);
-        layout.Controls.Add(info, 0, 4);
-        layout.Controls.Add(hint, 0, 5);
-        layout.Controls.Add(log, 0, 6);
-        layout.Controls.Add(buttons, 0, 7);
-        Controls.Add(layout);
-
-        var tip = new ToolTip();
-        tip.SetToolTip(quit, "Закрити PhoneSpeaker: вікна й звук повернуться на ноутбук");
-        tip.SetToolTip(remove, "Видалити драйвери й налаштування, які встановив PhoneSpeaker");
-
-        var menu = new ContextMenuStrip();
+        var menu = Theme.MakeMenu();
         menu.Items.Add("Показати PhoneSpeaker", null, (_, _) => ShowFromTray());
-        menu.Items.Add("Скопіювати посилання", null, (_, _) => { if (url.Length > 0) try { Clipboard.SetText(url); } catch { } });
+        menu.Items.Add("Скопіювати посилання", null, (_, _) => CopyLink());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Вийти", null, (_, _) => Close());
         tray = new NotifyIcon { Icon = AppIcon.Get(), Text = "PhoneSpeaker", Visible = true, ContextMenuStrip = menu };
@@ -260,9 +266,10 @@ internal sealed class MainForm : Form
         var timer = new System.Windows.Forms.Timer { Interval = 1000 };
         timer.Tick += (_, _) =>
         {
-            var text = InfoProvider?.Invoke() ?? "";
-            if (info.Text != text) info.Text = text;
-            if (copy.Text != "📋 Скопіювати посилання" && DateTime.Now.Second % 3 == 0) copy.Text = "📋 Скопіювати посилання";
+            int v = Viewers?.Invoke() ?? 0;
+            bool copyBack = copiedAt != DateTime.MinValue && DateTime.Now - copiedAt > TimeSpan.FromSeconds(2);
+            if (copyBack) copiedAt = DateTime.MinValue;
+            if (v != lastViewers || copyBack) { lastViewers = v; Invalidate(); }
         };
         timer.Start();
 
@@ -278,6 +285,302 @@ internal sealed class MainForm : Form
             MessageBox.Show(this, q, "PhoneSpeaker", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.DarkTitleBar(Handle, Theme.Field);
+        DoLayout();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        noise?.Dispose();
+        noise = null;
+        DoLayout();
+        Invalidate();
+    }
+
+    // ---------- fonts & text ----------
+    private Font F(float px, FontStyle style = FontStyle.Regular) => new(Theme.FontFamily, px * S, style, GraphicsUnit.Pixel);
+
+    private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl;
+
+    private float Measure(string text, float px, float width, FontStyle style = FontStyle.Regular)
+    {
+        using var f = F(px, style);
+        return TextRenderer.MeasureText(text, f, new Size((int)width, int.MaxValue), Wrap).Height;
+    }
+
+    private (string text, Color dot) Status()
+    {
+        if (error) return (stateText.TrimStart('❌', '✅', ' '), Theme.Hot);
+        if (qrImage == null) return (stateText.TrimStart('❌', '✅', ' '), Theme.Warn);
+        int n = Viewers?.Invoke() ?? 0;
+        return n switch
+        {
+            0 => ("Готово — чекаю на телефон", Theme.Dim),
+            1 => ("Підключено 1 пристрій", Theme.Ok),
+            _ => ($"Підключено пристроїв: {n}", Theme.Ok),
+        };
+    }
+
+    private const string Hint = "Перетягни вікно за правий край екрана — воно з'явиться на телефоні разом зі звуком.";
+
+    private void DoLayout()
+    {
+        S = DeviceDpi / 96f;
+        float pad = 24 * S, w = W * S, inner = w - 2 * pad;
+        float y = 22 * S;
+        rTitle = new RectangleF(pad, y, inner - 40 * S, 28 * S);
+        rMore = new RectangleF(w - pad - 32 * S, y - 2 * S, 32 * S, 32 * S);
+        y += 34 * S;
+
+        float statusH = Math.Max(18 * S, Measure(Status().text, 13.5f, inner - 18 * S));
+        rStatus = new RectangleF(pad, y, inner, statusH);
+        y += statusH + 18 * S;
+
+        float tile = 232 * S, cardPad = 22 * S;
+        float cardTop = y;
+        rTile = new RectangleF((w - tile) / 2, cardTop + cardPad, tile, tile);
+        float cy = rTile.Bottom + 18 * S;
+        rCaption = new RectangleF(pad + cardPad, cy, inner - 2 * cardPad, 20 * S);
+        cy += 24 * S;
+        rUrl = new RectangleF(pad + cardPad, cy, inner - 2 * cardPad, 16 * S);
+        cy += 16 * S + cardPad;
+        rCard = new RectangleF(pad, cardTop, inner, cy - cardTop);
+        y = rCard.Bottom + 16 * S;
+
+        float hintH = Measure(Hint, 12.5f, inner);
+        rHint = new RectangleF(pad, y, inner, hintH);
+        y += hintH + 20 * S;
+
+        float gap = 10 * S, bw = (inner - gap) / 2, bh = 42 * S;
+        rHide = new RectangleF(pad, y, bw, bh);
+        rCopy = new RectangleF(pad + bw + gap, y, bw, bh);
+        y += bh + 24 * S;
+
+        var size = new Size((int)Math.Ceiling(w), (int)Math.Ceiling(y));
+        if (ClientSize != size) ClientSize = size;
+    }
+
+    // ---------- painting ----------
+    private Bitmap Noise()
+    {
+        if (noise != null) return noise;
+        var rnd = new Random(7);
+        noise = new Bitmap(160, 160);
+        for (int x = 0; x < 160; x++)
+            for (int y = 0; y < 160; y++)
+            {
+                int v = rnd.Next(256);
+                noise.SetPixel(x, y, v > 128 ? Color.FromArgb(rnd.Next(4, 13), 255, 255, 255) : Color.FromArgb(rnd.Next(4, 16), 0, 0, 0));
+            }
+        return noise;
+    }
+
+    private static void Glow(Graphics g, RectangleF r, Color c)
+    {
+        using var path = new GraphicsPath();
+        path.AddEllipse(r);
+        using var brush = new PathGradientBrush(path)
+        {
+            CenterColor = c,
+            SurroundColors = new[] { Color.FromArgb(0, c) },
+            FocusScales = new PointF(0.1f, 0.1f),
+        };
+        g.FillPath(brush, path);
+    }
+
+    private void Pill(Graphics g, RectangleF r, string text, bool primary, Hit id)
+    {
+        bool hot = hover == id, down = pressed == id && hot;
+        if (down) r.Inflate(-1.5f * S, -1.5f * S);
+        using var path = Theme.Round(r, r.Height / 2);
+        if (primary)
+        {
+            using var b = new SolidBrush(hot ? Color.White : Theme.Action);
+            g.FillPath(b, path);
+        }
+        else
+        {
+            using var b = new SolidBrush(hot ? Color.FromArgb(28, 255, 255, 255) : Theme.Raised);
+            g.FillPath(b, path);
+            using var pen = new Pen(hot ? Theme.LineStrong : Theme.Line, 1);
+            g.DrawPath(pen, path);
+        }
+        using var f = F(13.5f, FontStyle.Bold);
+        TextRenderer.DrawText(g, text, f, Rectangle.Round(r), primary ? Theme.ActionInk : Theme.Text,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Field);
+        float w = ClientSize.Width, h = ClientSize.Height;
+
+        // «Аврора»: синє світло в темряві + зерно
+        Glow(g, new RectangleF(-0.55f * w, -0.45f * h, 1.7f * w, 1.0f * h), Color.FromArgb(105, 38, 78, 255));
+        Glow(g, new RectangleF(0.35f * w, 0.55f * h, 1.1f * w, 0.8f * h), Color.FromArgb(38, 70, 120, 255));
+        using (var tb = new TextureBrush(Noise())) g.FillRectangle(tb, 0, 0, w, h);
+
+        // title + ⋯
+        using (var f = F(20, FontStyle.Bold))
+            TextRenderer.DrawText(g, "PhoneSpeaker", f, Point.Round(rTitle.Location), Theme.Text, TextFormatFlags.NoPadding);
+        using (var f = F(20, FontStyle.Bold))
+        {
+            var tw = TextRenderer.MeasureText(g, "PhoneSpeaker", f, Size.Empty, TextFormatFlags.NoPadding).Width;
+            using var fv = F(12);
+            TextRenderer.DrawText(g, Updater.CurrentVersion, fv, new Point((int)(rTitle.X + tw + 8 * S), (int)(rTitle.Y + 8 * S)), Theme.Dim, TextFormatFlags.NoPadding);
+        }
+        using (var path = Theme.Round(rMore, rMore.Height / 2))
+        {
+            using var b = new SolidBrush(hover == Hit.More ? Color.FromArgb(28, 255, 255, 255) : Theme.Raised);
+            g.FillPath(b, path);
+            using var pen = new Pen(hover == Hit.More ? Theme.LineStrong : Theme.Line);
+            g.DrawPath(pen, path);
+            using var dot = new SolidBrush(Theme.Text);
+            float cx = rMore.X + rMore.Width / 2, cyy = rMore.Y + rMore.Height / 2, rr = 1.6f * S;
+            for (int i = -1; i <= 1; i++) g.FillEllipse(dot, cx + i * 5 * S - rr, cyy - rr, 2 * rr, 2 * rr);
+        }
+
+        // status: coloured dot + text
+        var (stText, dotColor) = Status();
+        using (var b = new SolidBrush(dotColor))
+            g.FillEllipse(b, rStatus.X, rStatus.Y + 6 * S, 8 * S, 8 * S);
+        using (var f = F(13.5f))
+            TextRenderer.DrawText(g, stText, f, Rectangle.Round(new RectangleF(rStatus.X + 18 * S, rStatus.Y, rStatus.Width - 18 * S, rStatus.Height + 4 * S)),
+                error ? Color.FromArgb(255, 160, 140) : Theme.Ink2, Wrap);
+
+        // glass card
+        using (var path = Theme.Round(rCard, 24 * S))
+        {
+            using var b = new SolidBrush(Theme.Glass);
+            g.FillPath(b, path);
+            using var pen = new Pen(Theme.Line);
+            g.DrawPath(pen, path);
+        }
+        using (var pen = new Pen(Color.FromArgb(14, 255, 255, 255)))
+            g.DrawLine(pen, rCard.X + 24 * S, rCard.Y + 1, rCard.Right - 24 * S, rCard.Y + 1);   // top highlight
+
+        // QR tile
+        using (var path = Theme.Round(rTile, 16 * S))
+        {
+            if (qrImage != null)
+            {
+                using var b = new SolidBrush(Color.White);
+                g.FillPath(b, path);
+                var st = g.Save();
+                g.SetClip(path);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(qrImage, rTile);
+                g.Restore(st);
+            }
+            else
+            {
+                using var b = new SolidBrush(Color.FromArgb(9, 255, 255, 255));
+                g.FillPath(b, path);
+                using var pen = new Pen(Theme.Line) { DashStyle = DashStyle.Dash };
+                g.DrawPath(pen, path);
+                using var f = F(13);
+                TextRenderer.DrawText(g, error ? "QR-коду немає" : "Готую QR-код…", f, Rectangle.Round(rTile), Theme.Dim,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        using (var f = F(15, FontStyle.Bold))
+            TextRenderer.DrawText(g, "Відскануй камерою телефона", f, Rectangle.Round(rCaption), Theme.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+        string urlText = copiedAt != DateTime.MinValue ? "Посилання скопійовано ✓" : url.Length > 0 ? url : "";
+        using (var f = F(12))
+            TextRenderer.DrawText(g, urlText, f, Rectangle.Round(rUrl),
+                copiedAt != DateTime.MinValue ? Theme.Ok : hover == Hit.Url ? Theme.Ink2 : Theme.Dim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+
+        using (var f = F(12.5f))
+            TextRenderer.DrawText(g, Hint, f, Rectangle.Round(new RectangleF(rHint.X, rHint.Y, rHint.Width, rHint.Height + 4 * S)), Theme.Dim, Wrap);
+
+        Pill(g, rHide, "Сховати в трей", true, Hit.Hide);
+        Pill(g, rCopy, copiedAt != DateTime.MinValue ? "Скопійовано ✓" : "Скопіювати посилання", false, Hit.Copy);
+    }
+
+    // ---------- mouse ----------
+    private Hit HitTest(Point p)
+    {
+        if (rHide.Contains(p)) return Hit.Hide;
+        if (rCopy.Contains(p) && url.Length > 0) return Hit.Copy;
+        if (rMore.Contains(p)) return Hit.More;
+        if (rUrl.Contains(p) && url.Length > 0) return Hit.Url;
+        return Hit.None;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var h = HitTest(e.Location);
+        if (h == hover) return;
+        hover = h;
+        Cursor = h == Hit.None ? Cursors.Default : Cursors.Hand;
+        tip.SetToolTip(this, h switch
+        {
+            Hit.Url => "Натисни, щоб скопіювати. Посилання містить секретний ключ — не пересилай його стороннім.",
+            Hit.More => "Журнал, видалення, вихід",
+            _ => "",
+        });
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (hover == Hit.None) return;
+        hover = Hit.None;
+        Cursor = Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        pressed = HitTest(e.Location);
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var was = pressed;
+        pressed = Hit.None;
+        Invalidate();
+        if (e.Button != MouseButtons.Left || was == Hit.None || HitTest(e.Location) != was) return;
+        switch (was)
+        {
+            case Hit.Hide: HideToTray(); break;
+            case Hit.Copy:
+            case Hit.Url: CopyLink(); break;
+            case Hit.More:
+                moreMenu.Show(this, new Point((int)rMore.Right, (int)(rMore.Bottom + 6 * S)), ToolStripDropDownDirection.BelowLeft);
+                break;
+        }
+    }
+
+    private void CopyLink()
+    {
+        if (url.Length == 0) return;
+        try { Clipboard.SetText(url); copiedAt = DateTime.Now; Invalidate(); } catch { /* clipboard busy */ }
+    }
+
+    private static void OpenLog()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Log.FilePath) { UseShellExecute = true }); }
+        catch { /* ignore */ }
+    }
+
+    // ---------- public API ----------
     public void HideToTray()
     {
         IsHiddenInTray = true;
@@ -306,10 +609,10 @@ internal sealed class MainForm : Form
 
     public void SetState(string text) => Ui(() =>
     {
-        state.Text = text;
-        state.ForeColor = text.StartsWith("❌") ? Color.FromArgb(239, 154, 154)
-                        : text.StartsWith("✅") ? Color.FromArgb(165, 214, 167)
-                        : Theme.Text;
+        stateText = text;
+        error = text.StartsWith("❌");
+        DoLayout();
+        Invalidate();
     });
 
     public void CloseFromAnyThread() => Ui(Close);
@@ -319,17 +622,14 @@ internal sealed class MainForm : Form
     public void SetQr(string link, Image image) => Ui(() =>
     {
         url = link;
-        qr.Image = image;
-        address.Text = link;
-        copy.Enabled = true;
+        qrImage = image;
         tray.Text = "PhoneSpeaker — працює";
+        DoLayout();
+        Invalidate();
     });
 
-    public void AppendLog(string line) => Ui(() =>
-    {
-        log.AppendText(line + Environment.NewLine);
-        if (log.Lines.Length > 400) log.Lines = log.Lines.Skip(200).ToArray();
-    });
+    /// The full log lives in a file now (⋯ → «Відкрити журнал»).
+    public void AppendLog(string line) { }
 
     public void Notify(string title, string text) => Ui(() => tray.ShowBalloonTip(3000, title, text, ToolTipIcon.Info));
 }
@@ -346,11 +646,12 @@ internal sealed class TaskForm : Form
         Icon = AppIcon.Get();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        Font = new Font("Segoe UI", 10F);
+        Font = new Font(Theme.FontFamily, 10F);
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(520, 340);
+        HandleCreated += (_, _) => Theme.DarkTitleBar(Handle, Theme.Back);
 
         log = new TextBox
         {

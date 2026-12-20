@@ -51,13 +51,7 @@ internal static class Program
         }
 
         var form = new MainForm();
-        form.InfoProvider = () =>
-        {
-            int n = WebServer.Viewers;
-            string devices = n == 0 ? "Пристроїв не підключено" : $"Підключено пристроїв: {n}";
-            string video = Ffmpeg.Ready ? $"відео H.264 ({Ffmpeg.Encoder})" : "відео JPEG";
-            return devices + "  ·  " + video;
-        };
+        form.Viewers = () => WebServer.Viewers;
         Log.Attach(form.AppendLog);
         form.UninstallRequested += () => Uninstall(form);
         form.Shown += (_, _) =>
@@ -117,7 +111,7 @@ internal static class Program
             var png = new PngByteQRCode(data).GetGraphic(10);
             var image = Image.FromStream(new MemoryStream(png));
             form.SetQr(url, image);
-            form.SetState("✅ Готово — відскануй QR-код камерою телефона.\nЗакриєш PhoneSpeaker — вікна й звук повернуться на ноутбук.");
+            form.SetState("✅ Готово");
             Log.Write("Посилання містить секретний ключ — не пересилай його стороннім.");
         }
         catch (Exception ex)
