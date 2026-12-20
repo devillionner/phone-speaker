@@ -13,6 +13,57 @@ internal static class WindowAudioRouter
     private static MonitorInfo? target;
     private static readonly Dictionary<string, HashSet<int>> routed = new(StringComparer.OrdinalIgnoreCase); // exe path → routed pids
     private static IAudioPolicyConfigFactory? factory;
+    private static bool factoryFailed;
+    private static int failures;
+    private static readonly object factoryGate = new();
+
+    /// False when this Windows version doesn't allow switching the sound of single apps.
+    public static bool EnsureFactory()
+    {
+        lock (factoryGate)
+        {
+            if (factory != null) return true;
+            if (factoryFailed) return false;
+            try
+            {
+                RoInitialize(1);
+                factory = CreateFactory();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                factoryFailed = true;
+                Program.Status("Ця версія Windows не дає перемикати звук окремих програм (" + ex.Message + ") — весь звук піде на айфон.");
+                return false;
+            }
+        }
+    }
+
+    /// Used by the watchdog: undo per-app routes left by a PhoneSpeaker that was killed.
+    public static void RecoverLeftovers()
+    {
+        var list = Settings.Get("routed", "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+        if (list.Length == 0 || !EnsureFactory()) return;
+        foreach (var exe in list)
+        {
+            foreach (var proc in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+            {
+                try { SetEndpoint(proc.Id, null); } catch { /* ignore */ }
+            }
+            var root = AppRoot(exe);
+            if (root == null) continue;
+            foreach (var proc in Process.GetProcesses())
+            {
+                try
+                {
+                    var path = ExePath(proc.Id);
+                    if (path != null && path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) SetEndpoint(proc.Id, null);
+                }
+                catch { /* ignore */ }
+            }
+        }
+        Settings.Set("routed", "");
+    }
     private static bool started;
     private static readonly HashSet<string> laptopOverride = new(StringComparer.OrdinalIgnoreCase); // apps on the iPhone screen the user sent back to the laptop
     private static string? topApp; // topmost app window on the iPhone screen
@@ -86,14 +137,9 @@ internal static class WindowAudioRouter
 
     private static void Loop()
     {
-        RoInitialize(1);
-        try
+        if (!EnsureFactory())
         {
-            factory = CreateFactory();
-        }
-        catch (Exception ex)
-        {
-            Program.Status("Ця версія Windows не дає перемикати звук окремих програм: " + ex.Message);
+            SoundMode.Reapply();
             return;
         }
 
@@ -137,7 +183,15 @@ internal static class WindowAudioRouter
                             foreach (var pid in pids)
                             {
                                 if (done.Contains(pid)) continue;
-                                if (SetEndpoint(pid, cableId)) done.Add(pid);
+                                if (SetEndpoint(pid, cableId)) { done.Add(pid); failures = 0; }
+                                else if (++failures >= 6)
+                                {
+                                    factoryFailed = true;
+                                    factory = null;
+                                    Program.Status("Windows не дає перемкнути звук окремої програми — переходжу на режим «весь звук на айфон».");
+                                    SoundMode.Reapply();
+                                    return;
+                                }
                             }
                             if (done.Count > 0)
                             {
@@ -486,9 +540,14 @@ internal static class SoundMode
         }
     }
 
+    private static string lastShow = "auto";
+
+    public static void Reapply() => Apply(Sound, lastShow);
+
     /// sound: "phone" or "laptop". show: monitor index, "none" (sound only) or "auto".
     public static void Apply(string sound, string show)
     {
+        lastShow = show;
         if (sound != "phone" && sound != "laptop") sound = "phone";
         Settings.Set("sound", sound);
 
@@ -499,7 +558,8 @@ internal static class SoundMode
         {
             if (show == "auto") perWindow = monitors.FirstOrDefault(m => !m.Primary);
             else if (int.TryParse(show, out var i) && i >= 0 && i < monitors.Count && !monitors[i].Primary) perWindow = monitors[i];
-            everything = perWindow == null; // laptop-screen copy or sound only: send all sound
+            if (perWindow != null && !WindowAudioRouter.EnsureFactory()) perWindow = null; // fallback
+            everything = perWindow == null; // laptop-screen copy, sound only, or per-app switching unavailable
         }
 
         WindowAudioRouter.SetTarget(perWindow);

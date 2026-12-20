@@ -39,6 +39,12 @@ internal static class AudioRouting
         }
     }
 
+    /// If Windows' default output was left on VB-CABLE (e.g. after a crash), put it back on the speakers.
+    public static void RecoverSpeakers()
+    {
+        try { RestoreSpeakers(); } catch { /* ignore */ }
+    }
+
     public static string? CableRenderId()
     {
         try
@@ -183,22 +189,14 @@ internal static class Settings
     }
 }
 
-/// Runs cleanup actions once when the console window is closed, Ctrl+C is pressed or the process exits.
+/// Runs cleanup actions once when PhoneSpeaker closes (window closed, "Exit", or the process ends).
 internal static class ExitHooks
 {
-    private delegate bool ConsoleCtrlHandler(int ctrlType);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool SetConsoleCtrlHandler(ConsoleCtrlHandler handler, bool add);
-
     private static readonly List<Action> actions = new();
-    private static ConsoleCtrlHandler? handler;
     private static int ran;
 
     public static void Install()
     {
-        handler = _ => { RunAll(); return false; };
-        SetConsoleCtrlHandler(handler, true);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => RunAll();
     }
 
@@ -207,14 +205,21 @@ internal static class ExitHooks
         lock (actions) actions.Add(a);
     }
 
-    private static void RunAll()
+    public static void RunAll()
     {
         if (Interlocked.Exchange(ref ran, 1) == 1) return;
         Action[] copy;
         lock (actions) copy = actions.ToArray();
-        foreach (var a in copy)
+        // Audio/COM objects were created on MTA threads — clean up on one too.
+        var t = new Thread(() =>
         {
-            try { a(); } catch { /* best effort */ }
-        }
+            foreach (var a in copy)
+            {
+                try { a(); } catch { /* best effort */ }
+            }
+        });
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+        t.Join(10000);
     }
 }

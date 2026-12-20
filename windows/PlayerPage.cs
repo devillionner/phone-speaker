@@ -16,19 +16,18 @@ internal static class PlayerPage
 <style>
   html,body{margin:0;height:100%;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif}
   #start{padding:24px;max-width:520px;margin:0 auto}
-  #v{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;display:none}
+  #v{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;display:none;touch-action:none}
   body.on #v{display:block}
   body.on #start{display:none}
   body.on.panel #start{display:block;position:fixed;left:0;right:0;top:0;z-index:2;max-width:none;
     background:rgba(20,20,20,.94);max-height:100vh;overflow:auto;box-sizing:border-box}
-  #gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:3;
-    display:none;background:rgba(60,60,60,.55);color:#fff;border:0;border-radius:50%;width:44px;height:44px;font-size:22px}
+  .fab{position:fixed;right:max(12px,env(safe-area-inset-right));z-index:3;display:none;background:rgba(60,60,60,.55);
+    color:#fff;border:0;border-radius:22px;height:44px;min-width:44px;padding:0 10px;font-size:20px;white-space:nowrap}
+  #gear{top:max(12px,env(safe-area-inset-top))}
+  #appsnd{top:calc(max(12px,env(safe-area-inset-top)) + 54px);font-size:18px}
   body.on #gear{display:block}
-  #appsnd{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 54px);z-index:3;
-    display:none;background:rgba(60,60,60,.55);color:#fff;border:0;border-radius:22px;height:44px;min-width:44px;
-    padding:0 10px;font-size:18px;white-space:nowrap}
   body.on.hasapp #appsnd{display:block}
-  #appname{position:fixed;right:calc(max(12px,env(safe-area-inset-right)) + 0px);top:calc(max(12px,env(safe-area-inset-top)) + 104px);
+  #appname{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 104px);
     z-index:3;display:none;background:rgba(0,0,0,.6);color:#ddd;font-size:13px;padding:4px 8px;border-radius:8px;max-width:60vw;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   body.on.hasapp.showname #appname{display:block}
@@ -36,6 +35,7 @@ internal static class PlayerPage
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
   select,input[type=range]{width:100%;font-size:17px}
+  .chk{font-size:16px;display:flex;align-items:center;gap:8px}
   .seg{display:flex;gap:8px}
   .seg button{flex:1;font-size:17px;padding:13px;border-radius:12px;border:1px solid #444;background:#222;color:#ddd}
   .seg button.sel{background:#2e7d32;border-color:#2e7d32;color:#fff}
@@ -44,19 +44,19 @@ internal static class PlayerPage
   body.on #done{display:block}
   .s{margin:14px 0;font-size:15px;color:#ccc}
   .h{color:#888;font-size:13px;line-height:1.45}
+  #shint{margin-top:8px;font-size:13px;color:#888}
   #paused{position:fixed;inset:0;z-index:1;display:none;align-items:center;justify-content:center;flex-direction:column;
-    background:rgba(0,0,0,.62);text-align:center;padding:24px;box-sizing:border-box}
+    background:rgba(0,0,0,.62);text-align:center;padding:24px;box-sizing:border-box;pointer-events:none}
   body.on.stopped #paused{display:flex}
   #paused .t{font-size:26px;font-weight:600}
   #paused .sub{margin-top:10px;font-size:15px;color:#bbb}
-  #shint{margin-top:8px;font-size:13px;color:#888}
 </style>
 </head>
 <body>
 <canvas id="v"></canvas>
 <div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
-<button id="gear" aria-label="Налаштування">⚙</button>
-<button id="appsnd" aria-label="Звук цього вікна">🔊📱</button>
+<button id="gear" class="fab" aria-label="Налаштування">⚙</button>
+<button id="appsnd" class="fab" aria-label="Звук цього вікна">🔊📱</button>
 <div id="appname"></div>
 <div id="start">
   <h2>📺 Екран і звук з ПК</h2>
@@ -79,8 +79,8 @@ internal static class PlayerPage
   </div>
 
   <div class="row" id="sync">
-    <div class="lbl">Синхронізація звуку з картинкою: <b id="dv">150</b> мс</div>
-    <input type="range" id="d" min="0" max="800" step="10" value="150">
+    <div class="lbl">Синхронізація звуку: авто (<span id="auto">—</span>) + підстроювання <b id="dv">0</b> мс</div>
+    <input type="range" id="d" min="-300" max="300" step="10" value="0">
   </div>
 
   <div class="row">
@@ -91,11 +91,15 @@ internal static class PlayerPage
     </select>
   </div>
 
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="touch" checked> Керування дотиком (тап — клік, утримання — правий клік, свайп — прокрутка)</label>
+  </div>
+
   <button class="big" id="go">Почати</button>
   <button class="big" id="done">Готово</button>
   <div class="s" id="st"></div>
   <p class="h">Щоб вікно з'явилося на айфоні — перетягни його мишкою за правий край екрана ноутбука.<br>
-  Якщо звук відстає від картинки — зменш синхронізацію, якщо випереджає або заїкається — збільш.<br>
+  Звук і картинка вирівнюються автоматично; повзунок — якщо хочеш підправити вручну.<br>
   Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.</p>
 </div>
 <audio id="out" playsinline></audio>
@@ -105,51 +109,34 @@ internal static class PlayerPage
 const KEY = new URLSearchParams(location.search).get('k') || '';
 try { if (KEY) localStorage.setItem('k', KEY); } catch (e) {}
 const withKey = u => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
-const RATE = 48000;
-let ctx, master, dest, ws, vws, playHead = 0, started = false, lastMsg = 0, lastFrame = 0, frames = 0, sound = 'phone';
 const $ = id => document.getElementById(id);
-const d = $('d'), dv = $('dv'), st = $('st'), out = $('out'), show = $('show'), q = $('q');
+const RATE = 48000;
+
+let ctx, master, dest, ws, vws, started = false, sound = 'phone', codec = 'jpeg', h264Failed = false;
+let playHead = 0, lastMsg = 0, lastFrame = 0, frames = 0;
+let autoDelay = 150, audioLag = null, videoLag = null;   // ms; lags include an unknown clock offset that cancels out
+
+const d = $('d'), dv = $('dv'), st = $('st'), out = $('out'), show = $('show'), q = $('q'), touch = $('touch');
 const sp = $('sp'), sl = $('sl'), cv = $('v'), g = cv.getContext('2d');
 
-d.value = localStorage.getItem('delay') || 150;
+d.value = localStorage.getItem('adjust') || 0;
 dv.textContent = d.value;
 q.value = localStorage.getItem('q') || '1280';
-d.oninput = () => { dv.textContent = d.value; localStorage.setItem('delay', d.value); };
+touch.checked = localStorage.getItem('touch') !== '0';
+d.oninput = () => { dv.textContent = d.value; localStorage.setItem('adjust', d.value); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
+touch.onchange = () => localStorage.setItem('touch', touch.checked ? '1' : '0');
 show.onchange = () => { localStorage.setItem('show', show.value); sendMode(); if (started) startVideo(); };
 $('gear').onclick = () => document.body.classList.toggle('panel');
 $('done').onclick = () => document.body.classList.remove('panel');
-cv.onclick = () => document.body.classList.remove('panel');
 
 function showVideo() { return show.value !== 'none'; }
 
-// Sound button for the app on top of the iPhone screen: 🔊📱 = its sound on the iPhone, 🔊💻 = on the laptop.
-let nameTimer = null;
-function showApp(j, announce) {
-  const has = !!(j && j.app);
-  document.body.classList.toggle('hasapp', has);
-  if (!has) return;
-  $('appsnd').textContent = j.onPhone ? '🔊📱' : '🔊💻';
-  $('appname').textContent = j.app + (j.onPhone ? ' — звук на айфоні' : ' — звук на ноутбуці');
-  if (announce) {
-    document.body.classList.add('showname');
-    clearTimeout(nameTimer);
-    nameTimer = setTimeout(() => document.body.classList.remove('showname'), 2500);
-  }
-}
-function pollApp() {
-  if (!started || !showVideo() || sound !== 'phone') { document.body.classList.remove('hasapp'); return; }
-  fetch(withKey('/api/app')).then(r => r.json()).then(j => showApp(j, false)).catch(() => {});
-}
-$('appsnd').onclick = () => {
-  fetch(withKey('/api/app/toggle')).then(r => r.json()).then(j => showApp(j, true)).catch(() => {});
-};
-
+// ---------- sound mode ----------
 function updateHint() {
   const h = $('shint');
   if (sound !== 'phone') h.textContent = 'Весь звук грає на ноутбуці.';
-  else if (show.value === 'none' || show.value === '0')
-    h.textContent = 'На айфон іде весь звук ноутбука.';
+  else if (show.value === 'none' || show.value === '0') h.textContent = 'На айфон іде весь звук ноутбука.';
   else h.textContent = 'На айфоні звучать програми, чиї вікна ти переніс на другий екран. Решта — на ноутбуці.';
 }
 function sendMode() {
@@ -181,15 +168,29 @@ fetch(withKey('/screens')).then(r => r.json()).then(list => {
   updateHint();
 }).catch(() => {});
 
-function route() {
-  if (!master) return;
-  master.disconnect();
-  if (showVideo()) { master.connect(ctx.destination); out.pause(); }   // page is on screen: lowest delay
-  else { master.connect(dest); out.play().catch(() => {}); }           // sound only: keeps playing in background
+// ---------- per-window sound button ----------
+let nameTimer = null;
+function showApp(j, announce) {
+  const has = !!(j && j.app);
+  document.body.classList.toggle('hasapp', has);
+  if (!has) return;
+  $('appsnd').textContent = j.onPhone ? '🔊📱' : '🔊💻';
+  $('appname').textContent = j.app + (j.onPhone ? ' — звук на айфоні' : ' — звук на ноутбуці');
+  if (announce) {
+    document.body.classList.add('showname');
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => document.body.classList.remove('showname'), 2500);
+  }
 }
+function pollApp() {
+  if (!started || !showVideo() || sound !== 'phone') { document.body.classList.remove('hasapp'); return; }
+  fetch(withKey('/api/app')).then(r => r.json()).then(j => showApp(j, false)).catch(() => {});
+}
+$('appsnd').onclick = () => {
+  fetch(withKey('/api/app/toggle')).then(r => r.json()).then(j => showApp(j, true)).catch(() => {});
+};
 
-// iPhone dims and locks the screen unless something is "playing". Wake Lock works only on https pages,
-// so we also loop a tiny silent black video (the same trick NoSleep.js uses).
+// ---------- keep the iPhone awake (Wake Lock needs https, so also loop a tiny silent video) ----------
 const nosleep = $('nosleep');
 nosleep.muted = true;
 nosleep.src = 'data:video/mp4;base64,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';
@@ -200,6 +201,13 @@ async function keepAwake() {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => { if (started && document.visibilityState === 'visible') keepAwake(); });
+
+function route() {
+  if (!master) return;
+  master.disconnect();
+  if (showVideo()) { master.connect(ctx.destination); out.pause(); }   // page on screen: lowest delay
+  else { master.connect(dest); out.play().catch(() => {}); }           // sound only: keeps playing in background
+}
 
 $('go').onclick = async () => {
   if (started) return;
@@ -224,6 +232,7 @@ $('go').onclick = async () => {
   setInterval(pollApp, 1000);
 };
 
+// ---------- audio: [8 bytes capture time][PCM 48 kHz stereo s16le] ----------
 function connectAudio() {
   ws = new WebSocket(withKey('ws://' + location.host + '/ws'));
   ws.binaryType = 'arraybuffer';
@@ -235,62 +244,192 @@ function connectAudio() {
 
 function play(ab) {
   lastMsg = Date.now();
-  if (sound !== 'phone') return;
+  if (sound !== 'phone' || ab.byteLength <= 8) return;
   if (ctx.state !== 'running') ctx.resume();
-  const s = new Int16Array(ab), n = s.length >> 1;
+  const ts = new DataView(ab).getFloat64(0, true);
+  const s = new Int16Array(ab, 8), n = s.length >> 1;
   if (!n) return;
-  const now = ctx.currentTime, target = d.value / 1000;
-  if (playHead < now + 0.005) playHead = now + target;      // start or underrun
-  else if (playHead - now > target + 0.15) return;          // too far behind: drop
+  const now = ctx.currentTime;
+  const target = Math.max(0.03, (autoDelay + Number(d.value)) / 1000);
+  if (playHead < now + 0.005 || playHead - now < target - 0.04) playHead = now + target;   // start, underrun or delay raised
+  else if (playHead - now > target + 0.08) return;                                         // too far behind or delay lowered: drop
   const b = ctx.createBuffer(2, n, RATE), L = b.getChannelData(0), R = b.getChannelData(1);
   for (let i = 0; i < n; i++) { L[i] = s[2 * i] / 32768; R[i] = s[2 * i + 1] / 32768; }
   const src = ctx.createBufferSource();
   src.buffer = b;
   src.connect(master);
   src.start(playHead);
+  const heard = performance.now() + (playHead - now + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000;
+  const lag = heard - ts;
+  audioLag = audioLag == null ? lag : audioLag * 0.95 + lag * 0.05;
   playHead += n / RATE;
 }
 
-function startVideo() {
+// ---------- video: [1 byte type][8 bytes capture time][data]; type 0 = JPEG, 1 = H.264, 2 = H.264 keyframe ----------
+let decoder = null, needKey = true;
+
+async function startVideo() {
   if (vws) { vws.onclose = null; try { vws.close(); } catch (e) {} vws = null; }
+  closeDecoder();
   route();
-  if (!showVideo()) { document.body.classList.remove('on', 'panel'); return; }
+  if (!showVideo()) { document.body.classList.remove('on', 'panel', 'stopped'); return; }
   document.body.classList.add('on');
   document.body.classList.remove('panel');
-  const sock = new WebSocket(withKey('ws://' + location.host + '/video?screen=' + show.value + '&w=' + q.value));
+  codec = 'jpeg';
+  if (!h264Failed && 'VideoDecoder' in window) {
+    try { const caps = await (await fetch(withKey('/api/caps'))).json(); if (caps.h264) codec = 'h264'; } catch (e) {}
+  }
+  const sock = new WebSocket(withKey('ws://' + location.host + '/video?screen=' + show.value + '&w=' + q.value + '&codec=' + codec));
   sock.binaryType = 'arraybuffer';
   sock.onmessage = e => frame(e.data);
   sock.onclose = () => setTimeout(() => { if (vws === sock && showVideo()) startVideo(); }, 1000);
   vws = sock;
 }
 
-let decoding = false, pendingFrame = null;
 function frame(ab) {
+  if (ab.byteLength <= 9) return;
+  const view = new DataView(ab);
+  const type = view.getUint8(0), ts = view.getFloat64(1, true);
+  const data = new Uint8Array(ab, 9);
   lastFrame = Date.now();
-  if (decoding) { pendingFrame = ab; return; }
-  decoding = true;
-  draw(ab);
+  if (type === 0) jpeg(data, ts);
+  else h264(data, type === 2, ts);
 }
-async function draw(ab) {
+
+function noteVideoLag(ts) {
+  const lag = performance.now() - ts;
+  videoLag = videoLag == null ? lag : videoLag * 0.9 + lag * 0.1;
+  frames++;
+}
+
+let decoding = false, pendingJpeg = null;
+function jpeg(data, ts) {
+  if (decoding) { pendingJpeg = [data, ts]; return; }
+  decoding = true;
+  drawJpeg(data, ts);
+}
+async function drawJpeg(data, ts) {
   try {
-    const bmp = await createImageBitmap(new Blob([ab], { type: 'image/jpeg' }));
+    const bmp = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
     if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
     g.drawImage(bmp, 0, 0);
     if (bmp.close) bmp.close();
-    frames++;
+    noteVideoLag(ts);
   } catch (e) {}
-  if (pendingFrame) { const p = pendingFrame; pendingFrame = null; draw(p); }
+  if (pendingJpeg) { const [p, t] = pendingJpeg; pendingJpeg = null; drawJpeg(p, t); }
   else decoding = false;
 }
 
+function codecFromSps(b) {
+  for (let i = 0; i + 6 < b.length; i++) {
+    if (b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 0x1f) === 7) {
+      return 'avc1.' + [b[i + 4], b[i + 5], b[i + 6]].map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return null;
+}
+function closeDecoder() {
+  if (decoder) { try { decoder.close(); } catch (e) {} }
+  decoder = null;
+  needKey = true;
+}
+function h264Fail() {
+  if (h264Failed) return;
+  h264Failed = true;   // this phone can't decode our H.264 — use JPEG from now on
+  startVideo();
+}
+function h264(data, key, ts) {
+  if (!decoder) {
+    if (!key) return;
+    const c = codecFromSps(data);
+    if (!c) return;
+    try {
+      decoder = new VideoDecoder({
+        output: f => {
+          if (cv.width !== f.displayWidth || cv.height !== f.displayHeight) { cv.width = f.displayWidth; cv.height = f.displayHeight; }
+          g.drawImage(f, 0, 0, cv.width, cv.height);
+          const t = f.timestamp / 1000;
+          f.close();
+          noteVideoLag(t);
+        },
+        error: () => h264Fail(),
+      });
+      decoder.configure({ codec: c, optimizeForLatency: true });
+    } catch (e) { h264Fail(); return; }
+  }
+  if (needKey && !key) return;
+  needKey = false;
+  if (decoder.decodeQueueSize > 4) { needKey = true; return; }   // falling behind: skip to the next keyframe
+  try {
+    decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(ts * 1000), data }));
+  } catch (e) { h264Fail(); }
+}
+
+// ---------- touch → mouse on the laptop ----------
+let tStart = null, tMoved = false, lastY = 0, lpTimer = null;
+function toPicture(x, y) {
+  const r = cv.getBoundingClientRect(), cw = cv.width, ch = cv.height;
+  if (!cw || !ch) return null;
+  const sc = Math.min(r.width / cw, r.height / ch), w = cw * sc, h = ch * sc;
+  const nx = (x - r.left - (r.width - w) / 2) / w, ny = (y - r.top - (r.height - h) / 2) / h;
+  return (nx < 0 || ny < 0 || nx > 1 || ny > 1) ? null : { nx, ny };
+}
+function sendInput(t, p, delta) {
+  if (!touch.checked || show.value === 'none') return;
+  const q2 = toPicture(p.x, p.y);
+  if (!q2) return;
+  fetch(withKey('/api/input?t=' + t + '&x=' + q2.nx.toFixed(4) + '&y=' + q2.ny.toFixed(4) + '&d=' + (delta || 0) + '&s=' + show.value)).catch(() => {});
+}
+cv.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); tStart = null; return; }
+  if (e.touches.length !== 1) { tStart = null; return; }
+  const t = e.touches[0];
+  tStart = { x: t.clientX, y: t.clientY };
+  tMoved = false;
+  lastY = t.clientY;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { if (tStart && !tMoved) { sendInput('rclick', tStart); tStart = null; } }, 600);
+}, { passive: false });
+cv.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (!tStart) return;
+  const t = e.touches[0];
+  if (!tMoved && (Math.abs(t.clientX - tStart.x) > 12 || Math.abs(t.clientY - tStart.y) > 12)) { tMoved = true; clearTimeout(lpTimer); }
+  if (tMoved) {
+    const dy = t.clientY - lastY;
+    if (Math.abs(dy) >= 10) { sendInput('wheel', tStart, Math.round(dy * 4)); lastY = t.clientY; }
+  }
+}, { passive: false });
+cv.addEventListener('touchend', e => {
+  e.preventDefault();
+  clearTimeout(lpTimer);
+  if (tStart && !tMoved) sendInput('click', tStart);
+  tStart = null;
+}, { passive: false });
+cv.addEventListener('click', e => {   // mouse / non-touch devices
+  if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); return; }
+  if (!('ontouchstart' in window)) sendInput('click', { x: e.clientX, y: e.clientY });
+});
+
+// ---------- status, auto-sync, "stopped" overlay ----------
 function tick() {
   if (!ctx) return;
   const connected = ws && ws.readyState === 1 && Date.now() - lastMsg < 1500;
   const fps = frames * 2; frames = 0;
+  const live = vws && vws.readyState === 1 && Date.now() - lastFrame < 2000;
+
+  if (sound === 'phone' && showVideo() && live && audioLag != null && videoLag != null) {
+    const diff = videoLag - audioLag;   // > 0: the picture shows later than the sound is heard
+    if (Math.abs(diff) > 15) autoDelay = Math.min(1000, Math.max(30, autoDelay + diff * 0.5));
+  } else if (!showVideo()) {
+    autoDelay = 80;   // no picture to wait for
+  }
+  $('auto').textContent = Math.round(autoDelay) + ' мс';
+
   const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: на айфоні ✅' : 'Звук: на ноутбуці');
-  const pic = showVideo() ? (Date.now() - lastFrame < 1500 ? 'Картинка: ' + fps + ' к/с' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
+  const pic = showVideo() ? (live ? 'Картинка: ' + fps + ' к/с (' + (codec === 'h264' ? 'H.264' : 'JPEG') + ')' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
   st.textContent = snd + '  ·  ' + pic;
-  const live = Date.now() - lastFrame < 2000 && vws && vws.readyState === 1;
   document.body.classList.toggle('stopped', showVideo() && !live && lastFrame > 0);
 }
 </script>

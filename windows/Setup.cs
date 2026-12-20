@@ -40,18 +40,12 @@ internal static class Setup
         return missing;
     }
 
-    /// Runs this exe again with "--setup" as administrator (one UAC prompt) and waits for it.
-    public static void RunWithAdminRights()
+    /// Runs this exe again with the given argument as administrator (one UAC prompt) and waits for it.
+    public static void RunElevated(string arg)
     {
-        if (IsAdmin())
-        {
-            RunSetupMode();
-            return;
-        }
-        Console.WriteLine("Зараз Windows спитає дозвіл — натисни «Так». Налаштування відкриється в окремому вікні.");
         try
         {
-            using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--setup")
+            using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, arg)
             {
                 UseShellExecute = true,
                 Verb = "runas",
@@ -60,30 +54,65 @@ internal static class Setup
         }
         catch (Win32Exception)
         {
-            Console.WriteLine("Без дозволу адміністратора не можу нічого встановити.");
+            Log.Write("Без дозволу адміністратора не можу нічого встановити.");
         }
     }
 
-    /// The elevated part: install/enable whatever is missing, then exit.
-    public static int RunSetupMode()
+    /// The elevated part: install/enable whatever is missing.
+    public static int RunSetupSteps()
     {
-        Console.Title = "PhoneSpeaker — налаштування";
-        Console.WriteLine("PhoneSpeaker — налаштування (один раз)\n");
+        Log.Write("Налаштування PhoneSpeaker (один раз)…");
         EnsureFirewall();
         bool cable = EnsureVbCable();
         EnsureVirtualDisplay();
         VirtualScreen.EnableDevice();
         MaybeMakeNetworkPrivate();
-        if (!cable)
-        {
-            Console.WriteLine("\nНатисни Enter, щоб закрити це вікно.");
-            Console.ReadLine();
-            return 2;
-        }
-        Console.WriteLine("\nГотово ✅ Це вікно закриється само.");
-        Thread.Sleep(2500);
+        if (!cable) return 2;
+        Log.Write("Готово ✅ Це вікно закриється само.");
         return 0;
     }
+
+    /// The elevated part of "Remove from PC": drivers, firewall rule, settings, video codec.
+    public static int RunUninstallSteps()
+    {
+        Log.Write("Видаляю все, що встановив PhoneSpeaker…");
+        Run("netsh.exe", "advfirewall firewall delete rule name=\"PhoneSpeaker\"", 10000);
+        Log.Write("Правило брандмауера видалено.");
+        var vb = @"C:\Program Files\VB\CABLE\VBCABLE_Setup_x64.exe";
+        if (File.Exists(vb)) Run(vb, "-u -h", 180000);
+        var script = Path.Combine(Path.GetTempPath(), "phonespeaker-uninstall.ps1");
+        File.WriteAllText(script, UninstallScript);
+        var output = Run("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"", 180000);
+        foreach (var line in output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)) Log.Write(line);
+        try { File.Delete(script); } catch { /* ignore */ }
+        foreach (var dir in new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhoneSpeaker"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneSpeaker"),
+            @"C:\VirtualDisplayDriver",
+            @"C:\Program Files\VB",
+        })
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+        Log.Write("Готово ✅ Перезавантаж ноутбук. Файл PhoneSpeaker.exe тепер можна просто видалити.");
+        return 3; // keep the window open so the message can be read
+    }
+
+    private const string UninstallScript = """
+Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Virtual Display|MttVDD' -or $_.FriendlyName -eq 'VB-Audio Virtual Cable' -or $_.InstanceId -like 'ROOT\MTTVDD*' } | ForEach-Object {
+  pnputil /remove-device $_.InstanceId | Out-Null
+  "Пристрій видалено: $($_.FriendlyName)"
+}
+$o = pnputil /enum-drivers
+for ($i = 0; $i -lt $o.Count; $i++) {
+  if ($o[$i] -match 'Provider Name:\s+(VB-Audio|MikeTheTech)') {
+    for ($j = $i; $j -ge [Math]::Max(0, $i - 3); $j--) {
+      if ($o[$j] -match 'Published Name:\s+(oem\d+\.inf)') { pnputil /delete-driver $Matches[1] /uninstall /force | Out-Null; "Драйвер видалено: $($Matches[1])"; break }
+    }
+  }
+}
+""";
 
     public static void EnsureFirewall()
     {
@@ -95,7 +124,7 @@ internal static class Setup
             Run("netsh.exe", "advfirewall firewall delete rule name=\"PhoneSpeaker\"", 10000);
             Run("netsh.exe", "advfirewall firewall add rule name=\"PhoneSpeaker\" dir=in action=allow " +
                              $"program=\"{exe}\" protocol=TCP localport={WebPort} profile=private enable=yes", 10000);
-            Console.WriteLine("Дозвіл у брандмауері додано (тільки приватні мережі) ✅");
+            Log.Write("Дозвіл у брандмауері додано (тільки приватні мережі) ✅");
         }
         catch
         {
@@ -137,8 +166,8 @@ internal static class Setup
     {
         var pub = PublicNetworks();
         if (pub.Count == 0) return;
-        Console.WriteLine($"⚠ Мережа «{string.Join("», «", pub)}» позначена в Windows як публічна — айфон до неї не підключиться.");
-        Console.WriteLine("  Якщо це твоя домашня мережа: Налаштування → Мережа та Інтернет → Wi‑Fi → властивості мережі → «Приватна мережа».\n");
+        Log.Write($"⚠ Мережа «{string.Join("», «", pub)}» позначена в Windows як публічна — айфон до неї не підключиться. " +
+                  "Якщо це твоя домашня мережа: Налаштування → Мережа та Інтернет → Wi‑Fi → властивості мережі → «Приватна мережа».");
     }
 
     private static void MaybeMakeNetworkPrivate()
@@ -148,15 +177,14 @@ internal static class Setup
         foreach (var name in pub)
         {
             if (Settings.Get("askedpublic", "") == name) continue;
-            Console.WriteLine($"\nМережа «{name}» позначена як публічна, тому айфон не зможе підключитися.");
-            Console.Write("Це твоя домашня (довірена) мережа? Зробити її приватною? [т/н]: ");
-            var ans = (Console.ReadLine() ?? "").Trim().ToLowerInvariant();
+            bool yes = Log.Ask($"Мережа «{name}» позначена в Windows як публічна, тому айфон не зможе підключитися.\n\n" +
+                               "Це твоя домашня (довірена) мережа? Зробити її приватною?");
             Settings.Set("askedpublic", name);
-            if (ans.StartsWith("т") || ans.StartsWith("y") || ans.StartsWith("д"))
+            if (yes)
             {
                 var safe = name.Replace("'", "''");
                 Run("powershell.exe", $"-NoProfile -NonInteractive -Command \"Set-NetConnectionProfile -Name '{safe}' -NetworkCategory Private\"", 15000);
-                Console.WriteLine("Мережу зроблено приватною ✅");
+                Log.Write("Мережу зроблено приватною ✅");
             }
         }
     }
@@ -175,8 +203,8 @@ internal static class Setup
     {
         if (HasCable()) return true;
 
-        Console.WriteLine("Встановлюю VB-CABLE (віртуальний аудіокабель)…");
-        Console.WriteLine("Якщо Windows спитає про встановлення драйвера — натисни «Встановити».");
+        Log.Write("Встановлюю VB-CABLE (віртуальний аудіокабель)…");
+        Log.Write("Якщо Windows спитає про встановлення драйвера — натисни «Встановити».");
         try
         {
             Directory.CreateDirectory(TempDir);
@@ -184,7 +212,7 @@ internal static class Setup
             var dir = Path.Combine(TempDir, "vbcable");
             if (!VbCableUrls.Any(u => TryDownload(u, zip)))
             {
-                Console.WriteLine("Не вдалося завантажити VB-CABLE. Перевір інтернет або встанови вручну: https://vb-audio.com/Cable/");
+                Log.Write("Не вдалося завантажити VB-CABLE. Перевір інтернет або встанови вручну: https://vb-audio.com/Cable/");
                 return false;
             }
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
@@ -192,14 +220,14 @@ internal static class Setup
             var setup = Directory.GetFiles(dir, "VBCABLE_Setup_x64.exe", SearchOption.AllDirectories).FirstOrDefault();
             if (setup == null)
             {
-                Console.WriteLine("В архіві VB-CABLE не знайдено інсталятор.");
+                Log.Write("В архіві VB-CABLE не знайдено інсталятор.");
                 return false;
             }
             Run(setup, "-i -h", 180000);
         }
         catch (Exception ex)
         {
-            Console.WriteLine("Помилка встановлення VB-CABLE: " + ex.Message);
+            Log.Write("Помилка встановлення VB-CABLE: " + ex.Message);
             return false;
         }
 
@@ -207,13 +235,13 @@ internal static class Setup
         {
             if (HasCable())
             {
-                Console.WriteLine("VB-CABLE встановлено ✅\n");
+                Log.Write("VB-CABLE встановлено ✅\n");
                 return true;
             }
             Thread.Sleep(500);
         }
-        Console.WriteLine("VB-CABLE встановлено, але Windows ще не бачить його.");
-        Console.WriteLine("Перезавантаж ноутбук і запусти PhoneSpeaker знову.");
+        Log.Write("VB-CABLE встановлено, але Windows ще не бачить його.");
+        Log.Write("Перезавантаж ноутбук і запусти PhoneSpeaker знову.");
         return false;
     }
 
@@ -221,7 +249,7 @@ internal static class Setup
     {
         if (VirtualScreen.FindDevice() != null) return;
 
-        Console.WriteLine("Встановлюю віртуальний екран (Virtual Display Driver)…");
+        Log.Write("Встановлюю віртуальний екран (Virtual Display Driver)…");
         try
         {
             EnsureVcRedist();
@@ -232,10 +260,10 @@ internal static class Setup
         }
         catch (Exception ex)
         {
-            Console.WriteLine("Помилка встановлення віртуального екрана: " + ex.Message);
+            Log.Write("Помилка встановлення віртуального екрана: " + ex.Message);
         }
 
-        Console.WriteLine(VirtualScreen.FindDevice() != null
+        Log.Write(VirtualScreen.FindDevice() != null
             ? "Віртуальний екран встановлено ✅\n"
             : "Віртуальний екран не встановився — транслюватиму основний екран.\n");
     }

@@ -77,10 +77,12 @@ internal static class Monitors
     }
 }
 
-/// Captures one monitor ~30 times a second and sends JPEG frames to a receiver.
+/// Captures one monitor ~30 times a second and sends frames to a receiver:
+/// H.264 (via ffmpeg, hardware encoder when available) or JPEG as a fallback.
+/// Message format: [1 byte type: 0 = JPEG, 1 = H.264 frame, 2 = H.264 keyframe][8 bytes capture time, ms][data]
 internal static class VideoStreamer
 {
-    public static void Run(QueuedSink sink, int screenIndex, int maxWidth, long quality)
+    public static void Run(QueuedSink sink, int screenIndex, int maxWidth, string codec)
     {
         try
         {
@@ -91,61 +93,166 @@ internal static class VideoStreamer
             int sw = m.Width, sh = m.Height;
             int ow = Math.Min(Math.Max(320, maxWidth), sw);
             int oh = (int)Math.Round(sh * (ow / (double)sw));
-            if (oh % 2 == 1) oh--;
-            bool scale = ow != sw;
+            ow -= ow % 2;
+            oh -= oh % 2;
 
-            using var src = new Bitmap(sw, sh, PixelFormat.Format32bppRgb);
-            using var gs = Graphics.FromImage(src);
-            using var dst = new Bitmap(scale ? ow : 1, scale ? oh : 1, PixelFormat.Format24bppRgb);
-            using var gd = Graphics.FromImage(dst);
-            gd.InterpolationMode = InterpolationMode.Bilinear;
-            gd.CompositingMode = CompositingMode.SourceCopy;
-            gd.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-
-            var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-            using var ep = new EncoderParameters(1);
-            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-
-            using var ms = new MemoryStream();
-            var clock = Stopwatch.StartNew();
-            const double frameMs = 1000.0 / 30;
-            double next = 0;
-
-            while (!sink.IsDead)
-            {
-                try
-                {
-                    gs.CopyFromScreen(m.Left, m.Top, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
-                    CursorPainter.Draw(gs, m.Left, m.Top, sw, sh);
-                }
-                catch
-                {
-                    // e.g. lock screen or UAC prompt — try again shortly
-                    Thread.Sleep(250);
-                    continue;
-                }
-
-                Image frame = src;
-                if (scale)
-                {
-                    gd.DrawImage(src, new Rectangle(0, 0, ow, oh), 0, 0, sw, sh, GraphicsUnit.Pixel);
-                    frame = dst;
-                }
-
-                ms.SetLength(0);
-                frame.Save(ms, codec, ep);
-                sink.Send(ms.ToArray());
-
-                next += frameMs;
-                double now = clock.Elapsed.TotalMilliseconds;
-                if (next > now) Thread.Sleep((int)(next - now));
-                else next = now;
-            }
+            var enc = Ffmpeg.Encoder;
+            if (codec == "h264" && enc != null) RunH264(sink, m, ow, oh, enc);
+            else RunJpeg(sink, m, ow, oh, maxWidth > 1280 ? 75L : 70L);
         }
         catch (Exception ex)
         {
             Program.Status("Помилка захоплення екрана: " + ex.Message);
+        }
+        sink.Kill();
+    }
+
+    public static byte[] Pack(byte type, double ts, byte[] data, int length)
+    {
+        var msg = new byte[9 + length];
+        msg[0] = type;
+        BitConverter.GetBytes(ts).CopyTo(msg, 1);
+        Buffer.BlockCopy(data, 0, msg, 9, length);
+        return msg;
+    }
+
+    /// Grabs frames at 30 fps until the receiver goes away; frame(bitmap, captureTimeMs) handles each one.
+    private static void CaptureLoop(QueuedSink sink, MonitorInfo m, int ow, int oh, Action<Bitmap, double> frame)
+    {
+        int sw = m.Width, sh = m.Height;
+        bool scale = ow != sw || oh != sh;
+        using var src = new Bitmap(sw, sh, PixelFormat.Format32bppRgb);
+        using var gs = Graphics.FromImage(src);
+        using var dst = new Bitmap(scale ? ow : 1, scale ? oh : 1, PixelFormat.Format32bppRgb);
+        using var gd = Graphics.FromImage(dst);
+        gd.InterpolationMode = InterpolationMode.Bilinear;
+        gd.CompositingMode = CompositingMode.SourceCopy;
+        gd.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+
+        var clock = Stopwatch.StartNew();
+        const double frameMs = 1000.0 / 30;
+        double next = 0;
+        while (!sink.IsDead)
+        {
+            double ts;
+            try
+            {
+                gs.CopyFromScreen(m.Left, m.Top, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
+                ts = Clock.Ms;
+                CursorPainter.Draw(gs, m.Left, m.Top, sw, sh);
+            }
+            catch
+            {
+                Thread.Sleep(250); // lock screen, UAC prompt…
+                continue;
+            }
+            if (scale) gd.DrawImage(src, new Rectangle(0, 0, ow, oh), 0, 0, sw, sh, GraphicsUnit.Pixel);
+            frame(scale ? dst : src, ts);
+
+            next += frameMs;
+            double now = clock.Elapsed.TotalMilliseconds;
+            if (next > now) Thread.Sleep((int)(next - now));
+            else next = now;
+        }
+    }
+
+    private static void RunJpeg(QueuedSink sink, MonitorInfo m, int ow, int oh, long quality)
+    {
+        var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        using var ep = new EncoderParameters(1);
+        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+        using var ms = new MemoryStream();
+        CaptureLoop(sink, m, ow, oh, (bmp, ts) =>
+        {
+            ms.SetLength(0);
+            bmp.Save(ms, codec, ep);
+            sink.Send(Pack(0, ts, ms.GetBuffer(), (int)ms.Length));
+        });
+    }
+
+    private static void RunH264(QueuedSink sink, MonitorInfo m, int ow, int oh, string enc)
+    {
+        var psi = new ProcessStartInfo(Ffmpeg.ExePath,
+            $"-hide_banner -loglevel error -f rawvideo -pix_fmt bgra -s {ow}x{oh} -r 30 -i pipe:0 " +
+            $"{Ffmpeg.EncoderArgs(enc, ow)} -bsf:v h264_metadata=aud=insert -flush_packets 1 -f h264 pipe:1")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var p = Process.Start(psi)!;
+        var stdin = p.StandardInput.BaseStream;
+        var times = new System.Collections.Concurrent.ConcurrentQueue<double>();
+        string lastError = "";
+        p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lastError = e.Data; };
+        p.BeginErrorReadLine();
+
+        var reader = new Thread(() =>
+        {
+            var splitter = new AnnexBSplitter();
+            var buf = new byte[1 << 16];
+            bool waitKey = false;
+            try
+            {
+                var outStream = p.StandardOutput.BaseStream;
+                int n;
+                while ((n = outStream.Read(buf, 0, buf.Length)) > 0)
+                {
+                    splitter.Push(buf, n, (au, key) =>
+                    {
+                        times.TryDequeue(out var ts);
+                        if (waitKey && !key) return;          // a frame was dropped: wait for the next keyframe
+                        bool sent = sink.Send(Pack(key ? (byte)2 : (byte)1, ts, au, au.Length));
+                        waitKey = !sent;
+                    });
+                }
+            }
+            catch { /* ffmpeg stopped */ }
+            if (!sink.IsDead && lastError.Length > 0) Program.Status("Кодер відео зупинився: " + lastError);
             sink.Kill();
+        }) { IsBackground = true };
+        reader.Start();
+
+        byte[]? raw = null;
+        try
+        {
+            CaptureLoop(sink, m, ow, oh, (bmp, ts) =>
+            {
+                var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+                var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                try
+                {
+                    int row = bmp.Width * 4;
+                    raw ??= new byte[row * bmp.Height];
+                    if (data.Stride == row)
+                    {
+                        Marshal.Copy(data.Scan0, raw, 0, raw.Length);
+                    }
+                    else
+                    {
+                        for (int y = 0; y < bmp.Height; y++)
+                            Marshal.Copy(data.Scan0 + y * data.Stride, raw, y * row, row);
+                    }
+                }
+                finally
+                {
+                    bmp.UnlockBits(data);
+                }
+                times.Enqueue(ts);
+                stdin.Write(raw, 0, raw.Length);
+                stdin.Flush();
+            });
+        }
+        catch
+        {
+            // ffmpeg exited or the receiver went away
+        }
+        finally
+        {
+            try { stdin.Close(); } catch { /* ignore */ }
+            if (!p.WaitForExit(1500)) { try { p.Kill(); } catch { /* ignore */ } }
         }
     }
 }

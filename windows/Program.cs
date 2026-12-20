@@ -1,111 +1,139 @@
-using System.Collections.Concurrent;
-using System.Globalization;
-using System.Net;
+using System.Diagnostics;
+using System.Drawing;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Text;
-using System.Xml;
-using System.Xml.Linq;
-using NAudio.CoreAudioApi;
-using NAudio.Wave;
+using System.Windows.Forms;
 using QRCoder;
 
 namespace PhoneSpeaker;
 
 internal static class Program
 {
-    private const int WebPort = 8777;       // Safari page over Wi-Fi
+    public const int WebPort = 8777;
     public const int OutRate = 48000;
+    private const string MutexName = "PhoneSpeaker.SingleInstance";
 
-    private static readonly object logGate = new();
-    private static string lastStatus = "";
+    public static void Status(string text) => Log.Status(text);
 
-    private static void Main(string[] args)
+    [STAThread]
+    private static int Main(string[] args)
     {
-        Monitors.MakeDpiAware();
-        Console.OutputEncoding = Encoding.UTF8;
+        if (args.Length >= 2 && args[0] == "--watchdog")
+        {
+            Watchdog.Run(int.TryParse(args[1], out var pid) ? pid : 0);
+            return 0;
+        }
+
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         ExitHooks.Install();
 
-        if (args.Contains("--setup"))
-        {
-            Environment.ExitCode = Setup.RunSetupMode();
-            return;
-        }
+        if (args.Contains("--setup")) return TaskForm.Run("PhoneSpeaker — налаштування", Setup.RunSetupSteps);
+        if (args.Contains("--uninstall")) return TaskForm.Run("PhoneSpeaker — видалення", Setup.RunUninstallSteps);
 
-        Console.Title = "PhoneSpeaker — екран і звук на айфон";
-        Console.WriteLine("PhoneSpeaker — екран і звук з ноутбука на айфон");
-        Console.WriteLine("Щоб вийти, просто закрий це вікно.\n");
-
-        Console.WriteLine("Перевіряю, чи все встановлено…");
-        var missing = Setup.Check();
-        if (missing.Count > 0)
-        {
-            Console.WriteLine("Потрібно налаштувати: " + string.Join(", ", missing) + ".");
-            Setup.RunWithAdminRights();
-        }
-        Console.WriteLine();
-
-        if (!Setup.HasCable())
-        {
-            Console.WriteLine("Без VB-CABLE звук не працюватиме. Якщо його щойно встановлено — перезавантаж ноутбук.");
-            Console.WriteLine("\nНатисни Enter, щоб вийти.");
-            Console.ReadLine();
-            return;
-        }
-        Setup.WarnIfPublicNetwork();
-
-        var device = PickDevice();
-        if (device == null)
-        {
-            Console.WriteLine("\nНатисни Enter, щоб вийти.");
-            Console.ReadLine();
-            return;
-        }
-
-        VirtualScreen.StartSession();
-        AudioRouting.Init();
-        Capture.Start(device);
-        WebServer.Start(WebPort);
-        PrintWebAddress();
-        Console.WriteLine("Звук вікон, які ти перетягнеш на другий екран, гратиме на айфоні (змінити — ⚙ на айфоні).");
-        Console.WriteLine("Закриєш вікно — звук і всі вікна повернуться на ноутбук.\n");
-
-        Thread.Sleep(Timeout.Infinite);
-    }
-
-    private static void PrintWebAddress()
-    {
-        var ips = LocalAddresses();
-        if (ips.Count == 0)
-        {
-            Console.WriteLine("Не знайшов Wi‑Fi мережу на ноутбуці. Підключись до Wi‑Fi і перезапусти програму.\n");
-            return;
-        }
-
-        var url = $"http://{ips[0]}:{WebPort}/?k={Access.Token}";
-        Console.WriteLine("════════════════════════════════════════════");
-        Console.WriteLine(" На айфоні (та сама Wi‑Fi мережа) відкрий у Safari:");
-        Console.WriteLine($"   {url}");
-        foreach (var other in ips.Skip(1))
-            Console.WriteLine($"   (або http://{other}:{WebPort}/?k={Access.Token})");
-        Console.WriteLine(" або наведи камеру айфона на QR-код:");
-        Console.WriteLine("════════════════════════════════════════════");
+        Updater.CleanupOld();
+        using var mutex = new Mutex(false, MutexName);
+        bool owned;
         try
         {
-            using var gen = new QRCodeGenerator();
-            using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.L);
-            var ascii = new AsciiQRCode(data);
-            Console.WriteLine(ascii.GetGraphic(1, "  ", "██"));
+            owned = mutex.WaitOne(args.Contains("--updated") ? 20000 : 0);
         }
-        catch
+        catch (AbandonedMutexException)
         {
-            // QR is optional
+            owned = true;
         }
-        Console.WriteLine("Посилання містить секретний ключ — без нього сторінка не відкриється. Не пересилай його стороннім.\n");
+        if (!owned)
+        {
+            MessageBox.Show("PhoneSpeaker вже запущено — його значок у треї біля годинника.", "PhoneSpeaker",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+
+        var form = new MainForm();
+        Log.Attach(form.AppendLog);
+        form.UninstallRequested += () => Uninstall(form);
+        form.Shown += (_, _) =>
+        {
+            var t = new Thread(() => Startup(form)) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+        };
+        Application.Run(form);
+        try { mutex.ReleaseMutex(); } catch { /* ignore */ }
+        return 0;
     }
 
-    private static List<string> LocalAddresses()
+    private static void Startup(MainForm form)
+    {
+        try
+        {
+            Log.Write($"PhoneSpeaker {Updater.CurrentVersion}");
+            form.SetState("Перевіряю оновлення…");
+            if (Updater.TryUpdate(form)) return;
+
+            form.SetState("Перевіряю, чи все встановлено…");
+            var missing = Setup.Check();
+            if (missing.Count > 0)
+            {
+                Log.Write("Потрібно налаштувати: " + string.Join(", ", missing) + ".");
+                form.SetState("Налаштовую… Якщо Windows спитає дозвіл — натисни «Так».");
+                Setup.RunElevated("--setup");
+            }
+
+            var device = Setup.FindCapture("CABLE Output");
+            if (device == null)
+            {
+                form.SetState("❌ Немає VB-CABLE. Якщо його щойно встановлено — перезавантаж ноутбук і запусти PhoneSpeaker знову.");
+                Log.Write("VB-CABLE не знайдено.");
+                return;
+            }
+            Setup.WarnIfPublicNetwork();
+
+            Watchdog.Start();
+            AudioRouting.RecoverSpeakers();
+            VirtualScreen.StartSession();
+            AudioRouting.Init();
+            Capture.Start(device);
+            WebServer.Start(WebPort);
+            Ffmpeg.PrepareInBackground();
+
+            var ips = LocalAddresses();
+            if (ips.Count == 0)
+            {
+                form.SetState("❌ Ноутбук не підключений до Wi‑Fi. Підключись і запусти PhoneSpeaker знову.");
+                return;
+            }
+            var url = $"http://{ips[0]}:{WebPort}/?k={Access.Token}";
+            using var gen = new QRCodeGenerator();
+            using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+            var png = new PngByteQRCode(data).GetGraphic(10);
+            var image = Image.FromStream(new MemoryStream(png));
+            form.SetQr(url, image);
+            form.SetState("✅ Готово. Відскануй QR-код камерою айфона.\nЗакриєш PhoneSpeaker — вікна й звук повернуться на ноутбук.");
+            Log.Write("Посилання містить секретний ключ — не пересилай його стороннім.");
+        }
+        catch (Exception ex)
+        {
+            form.SetState("❌ Помилка запуску: " + ex.Message);
+            Log.Write("Помилка запуску: " + ex);
+        }
+    }
+
+    private static void Uninstall(MainForm form)
+    {
+        var ok = MessageBox.Show(form,
+            "Видалити з ноутбука все, що встановив PhoneSpeaker?\n\n" +
+            "• драйвер VB-CABLE\n• драйвер віртуального екрана\n• правило брандмауера, налаштування й кодек відео\n\n" +
+            "Сам файл PhoneSpeaker.exe потім просто видали. Після видалення варто перезавантажити ноутбук.",
+            "PhoneSpeaker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (ok != DialogResult.Yes) return;
+        ExitHooks.RunAll();
+        Setup.RunElevated("--uninstall");
+        form.Close();
+    }
+
+    public static List<string> LocalAddresses()
     {
         var result = new List<(int rank, string ip)>();
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -126,477 +154,54 @@ internal static class Program
         }
         return result.OrderBy(r => r.rank).Select(r => r.ip).Distinct().ToList();
     }
-
-    public static void Status(string text)
-    {
-        lock (logGate)
-        {
-            if (text == lastStatus) return;
-            lastStatus = text;
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {text}");
-        }
-    }
-
-    private static MMDevice? PickDevice()
-    {
-        var enumerator = new MMDeviceEnumerator();
-        var devices = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).ToList();
-
-        var cable = devices.FirstOrDefault(d =>
-            d.FriendlyName.Contains("CABLE Output", StringComparison.OrdinalIgnoreCase));
-        if (cable != null) return cable;
-
-        Console.WriteLine("Не знайшов VB-CABLE (пристрій «CABLE Output»).");
-        Console.WriteLine("Встанови його з https://vb-audio.com/Cable/ і перезавантаж ноутбук.");
-        if (devices.Count == 0) return null;
-
-        Console.WriteLine("\nАбо вибери інший пристрій запису номером:");
-        for (int i = 0; i < devices.Count; i++)
-            Console.WriteLine($"  {i + 1}. {devices[i].FriendlyName}");
-        Console.Write("Номер (Enter — вийти): ");
-        var input = Console.ReadLine();
-        if (int.TryParse(input, out var k) && k >= 1 && k <= devices.Count)
-            return devices[k - 1];
-        return null;
-    }
 }
 
-/// A receiver of audio chunks with its own send thread, so one slow receiver never stalls the others.
-internal sealed class QueuedSink
+/// A second, invisible copy of PhoneSpeaker that waits for the main one to exit.
+/// If it was killed (Task Manager, crash), it puts sound and screens back the way they were.
+internal static class Watchdog
 {
-    private readonly BlockingCollection<byte[]> queue;
-    private readonly ManualResetEventSlim dead = new(false);
-
-    public QueuedSink(Action<byte[]> write, int capacity = 64)
-    {
-        queue = new BlockingCollection<byte[]>(capacity);
-        new Thread(() =>
-        {
-            try
-            {
-                foreach (var chunk in queue.GetConsumingEnumerable())
-                    write(chunk);
-            }
-            catch
-            {
-                // receiver went away
-            }
-            Kill();
-        }) { IsBackground = true }.Start();
-    }
-
-    public bool IsDead => dead.IsSet;
-
-    public void Send(byte[] chunk)
-    {
-        if (dead.IsSet) return;
-        queue.TryAdd(chunk); // if the queue is full, drop the chunk instead of building up delay
-    }
-
-    public void Kill()
-    {
-        if (dead.IsSet) return;
-        dead.Set();
-        try { queue.CompleteAdding(); } catch { /* ignore */ }
-    }
-
-    public void WaitUntilDead() => dead.Wait();
-}
-
-internal static class AudioHub
-{
-    private static readonly object gate = new();
-    private static readonly List<QueuedSink> sinks = new();
-
-    public static void Add(QueuedSink sink)
-    {
-        lock (gate) sinks.Add(sink);
-    }
-
-    public static void Broadcast(byte[] chunk)
-    {
-        lock (gate)
-        {
-            sinks.RemoveAll(s => s.IsDead);
-            foreach (var s in sinks) s.Send(chunk);
-        }
-    }
-}
-
-/// Captures audio from a WASAPI capture device and broadcasts it as 48 kHz stereo s16le.
-internal static class Capture
-{
-    public static void Start(MMDevice device)
-    {
-        new Thread(() =>
-        {
-            while (true)
-            {
-                try
-                {
-                    RunOnce(device);
-                }
-                catch (Exception ex)
-                {
-                    Program.Status("Помилка запису звуку: " + ex.Message + ". Пробую знову…");
-                }
-                Thread.Sleep(1000);
-            }
-        }) { IsBackground = true }.Start();
-    }
-
-    private static void RunOnce(MMDevice device)
-    {
-        using var capture = new WasapiCapture(device, true, 10);
-        var converter = new PcmConverter(capture.WaveFormat, Program.OutRate);
-        using var stopped = new ManualResetEventSlim(false);
-
-        capture.DataAvailable += (_, e) =>
-        {
-            var bytes = converter.Convert(e.Buffer, e.BytesRecorded);
-            if (bytes.Length > 0) AudioHub.Broadcast(bytes);
-        };
-        capture.RecordingStopped += (_, _) => stopped.Set();
-
-        capture.StartRecording();
-        stopped.Wait();
-    }
-}
-
-/// Minimal HTTP + WebSocket server: serves the player page and streams audio to it.
-internal static class WebServer
-{
-    public static void Start(int port)
-    {
-        var listener = new TcpListener(IPAddress.Any, port);
-        listener.Start();
-        new Thread(() =>
-        {
-            while (true)
-            {
-                try
-                {
-                    var client = listener.AcceptTcpClient();
-                    new Thread(() => Handle(client)) { IsBackground = true }.Start();
-                }
-                catch
-                {
-                    Thread.Sleep(200);
-                }
-            }
-        }) { IsBackground = true }.Start();
-    }
-
-    private static void Handle(TcpClient client)
+    public static void Start()
     {
         try
         {
-            client.NoDelay = true;
-            var stream = client.GetStream();
-            var request = ReadHeaders(stream);
-            if (request == null) { client.Dispose(); return; }
-
-            var lines = request.Split("\r\n");
-            var parts = lines[0].Split(' ');
-            var target = parts.Length > 1 ? parts[1] : "/";
-            int qmark = target.IndexOf('?');
-            var path = qmark >= 0 ? target[..qmark] : target;
-            var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (qmark >= 0)
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--watchdog {Environment.ProcessId}")
             {
-                foreach (var pair in target[(qmark + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    int eq = pair.IndexOf('=');
-                    if (eq > 0) query[pair[..eq]] = Uri.UnescapeDataString(pair[(eq + 1)..]);
-                }
-            }
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var line in lines.Skip(1))
-            {
-                int c = line.IndexOf(':');
-                if (c > 0) headers[line[..c].Trim()] = line[(c + 1)..].Trim();
-            }
-
-            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?";
-            if (!Access.Allowed(query))
-            {
-                // Without the key: only a tiny page that reuses a key saved on this phone, or asks to scan the QR code.
-                if (path == "/" && !headers.ContainsKey("Sec-WebSocket-Key"))
-                {
-                    SendText(stream, "200 OK", "text/html; charset=utf-8", Access.LockedPage);
-                }
-                else
-                {
-                    SendText(stream, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden");
-                    Program.Status($"Відхилено запит без ключа з {remote}.");
-                }
-                client.Dispose();
-                return;
-            }
-
-            bool isWs = headers.TryGetValue("Sec-WebSocket-Key", out var key);
-            if (isWs && (path == "/ws" || path == "/video"))
-            {
-                var accept = Convert.ToBase64String(
-                    SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
-                var resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                           $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
-                var rb = Encoding.ASCII.GetBytes(resp);
-                stream.Write(rb, 0, rb.Length);
-
-                QueuedSink sink;
-                if (path == "/video")
-                {
-                    int screen = query.TryGetValue("screen", out var sv) && int.TryParse(sv, out var si) ? si : 0;
-                    int width = query.TryGetValue("w", out var wv) && int.TryParse(wv, out var wi) ? wi : 1280;
-                    long quality = width > 1280 ? 75 : 70;
-                    sink = new QueuedSink(chunk => WriteFrame(stream, chunk), 2);
-                    var videoSink = sink;
-                    new Thread(() => VideoStreamer.Run(videoSink, screen, width, quality)) { IsBackground = true }.Start();
-                    Program.Status($"Айфон дивиться екран {screen + 1} ✅");
-                }
-                else
-                {
-                    sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
-                    AudioHub.Add(sink);
-                    Program.Status($"Айфон ({remote}) підключився ✅");
-                }
-
-                // Read (and ignore) anything from the browser until it closes.
-                var buf = new byte[1024];
-                try
-                {
-                    while (!sink.IsDead)
-                    {
-                        int r = stream.Read(buf, 0, buf.Length);
-                        if (r <= 0) break;
-                        if ((buf[0] & 0x0F) == 0x8) break; // close frame
-                    }
-                }
-                catch { /* ignore */ }
-                sink.Kill();
-                client.Dispose();
-                if (path == "/ws") Program.Status("Браузер на айфоні відключився.");
-                return;
-            }
-
-            byte[] body;
-            string status, type;
-            if (path == "/" || path == "/index.html")
-            {
-                body = Encoding.UTF8.GetBytes(PlayerPage.Html);
-                status = "200 OK";
-                type = "text/html; charset=utf-8";
-            }
-            else if (path == "/api/state" || path == "/api/mode")
-            {
-                if (path == "/api/mode")
-                    SoundMode.Apply(query.TryGetValue("sound", out var sv) ? sv : SoundMode.Sound,
-                                    query.TryGetValue("show", out var shv) ? shv : "auto");
-                body = Encoding.UTF8.GetBytes("{\"sound\":\"" + SoundMode.Sound + "\"}");
-                status = "200 OK";
-                type = "application/json";
-            }
-            else if (path == "/api/app" || path == "/api/app/toggle")
-            {
-                if (path == "/api/app/toggle") WindowAudioRouter.ToggleTopApp();
-                var st = WindowAudioRouter.TopAppState();
-                var json = st == null
-                    ? "{\"app\":null}"
-                    : "{\"app\":\"" + JsonEscape(st.Value.name) + "\",\"onPhone\":" + (st.Value.onPhone ? "true" : "false") + "}";
-                body = Encoding.UTF8.GetBytes(json);
-                status = "200 OK";
-                type = "application/json";
-            }
-            else if (path == "/screens")
-            {
-                body = Encoding.UTF8.GetBytes(Monitors.Json());
-                status = "200 OK";
-                type = "application/json";
-            }
-            else
-            {
-                body = Encoding.UTF8.GetBytes("Not found");
-                status = "404 Not Found";
-                type = "text/plain; charset=utf-8";
-            }
-            var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
-                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
-            var hb = Encoding.ASCII.GetBytes(head);
-            stream.Write(hb, 0, hb.Length);
-            stream.Write(body, 0, body.Length);
-            stream.Flush();
-            client.Dispose();
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
         }
         catch
         {
-            client.Dispose();
+            // not critical
         }
     }
 
-    private static string JsonEscape(string v)
+    public static void Run(int pid)
     {
-        var sb = new StringBuilder();
-        foreach (var ch in v)
+        try
         {
-            if (ch == '"' || ch == '\\') sb.Append('\\').Append(ch);
-            else if (ch < ' ') sb.Append(' ');
-            else sb.Append(ch);
+            using var p = Process.GetProcessById(pid);
+            p.WaitForExit();
         }
-        return sb.ToString();
-    }
-
-    private static void SendText(NetworkStream stream, string status, string type, string text)
-    {
-        var body = Encoding.UTF8.GetBytes(text);
-        var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
-                   "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
-        var hb = Encoding.ASCII.GetBytes(head);
-        stream.Write(hb, 0, hb.Length);
-        stream.Write(body, 0, body.Length);
-        stream.Flush();
-    }
-
-    private static string? ReadHeaders(NetworkStream stream)
-    {
-        var data = new List<byte>(1024);
-        var one = new byte[1];
-        while (data.Count < 16384)
+        catch
         {
-            int r = stream.Read(one, 0, 1);
-            if (r <= 0) return null;
-            data.Add(one[0]);
-            int n = data.Count;
-            if (n >= 4 && data[n - 4] == '\r' && data[n - 3] == '\n' && data[n - 2] == '\r' && data[n - 1] == '\n')
-                return Encoding.ASCII.GetString(data.ToArray(), 0, n - 4);
+            // already gone
         }
-        return null;
-    }
-
-    private static void WriteFrame(NetworkStream stream, byte[] payload)
-    {
-        int len = payload.Length;
-        byte[] frame;
-        int offset;
-        if (len < 126)
+        Thread.Sleep(1500);
+        // An updated copy may already be running — then it owns the setup, leave everything as is.
+        if (Mutex.TryOpenExisting("PhoneSpeaker.SingleInstance", out var m))
         {
-            frame = new byte[2 + len];
-            frame[1] = (byte)len;
-            offset = 2;
+            m.Dispose();
+            return;
         }
-        else if (len < 65536)
+        var t = new Thread(() =>
         {
-            frame = new byte[4 + len];
-            frame[1] = 126;
-            frame[2] = (byte)(len >> 8);
-            frame[3] = (byte)len;
-            offset = 4;
-        }
-        else
-        {
-            frame = new byte[10 + len];
-            frame[1] = 127;
-            for (int i = 0; i < 8; i++) frame[2 + i] = (byte)((long)len >> (8 * (7 - i)));
-            offset = 10;
-        }
-        frame[0] = 0x82; // FIN + binary
-        Buffer.BlockCopy(payload, 0, frame, offset, len);
-        stream.Write(frame, 0, frame.Length);
-    }
-}
-
-/// Converts any WASAPI capture format to 48 kHz stereo signed 16-bit little-endian.
-internal sealed class PcmConverter
-{
-    private static readonly Guid FloatSubFormat = new("00000003-0000-0010-8000-00aa00389b71");
-
-    private readonly int channels;
-    private readonly int bytesPerSample;
-    private readonly bool isFloat;
-    private readonly double step;
-    private double t;
-    private float prevL, prevR;
-    private bool havePrev;
-
-    public PcmConverter(WaveFormat format, int outRate)
-    {
-        channels = Math.Max(1, format.Channels);
-        bytesPerSample = Math.Max(1, format.BitsPerSample / 8);
-        isFloat = format.Encoding == WaveFormatEncoding.IeeeFloat ||
-                  (format is WaveFormatExtensible ext && ext.SubFormat == FloatSubFormat);
-        step = (double)format.SampleRate / outRate;
-    }
-
-    private float Read(byte[] b, int off)
-    {
-        if (isFloat)
-            return bytesPerSample == 8 ? (float)BitConverter.ToDouble(b, off) : BitConverter.ToSingle(b, off);
-        switch (bytesPerSample)
-        {
-            case 1: return (b[off] - 128) / 128f;
-            case 2: return BitConverter.ToInt16(b, off) / 32768f;
-            case 3:
-                int v = b[off] | (b[off + 1] << 8) | ((sbyte)b[off + 2] << 16);
-                return v / 8388608f;
-            case 4: return BitConverter.ToInt32(b, off) / 2147483648f;
-            default: return 0f;
-        }
-    }
-
-    public byte[] Convert(byte[] buffer, int count)
-    {
-        int frameBytes = channels * bytesPerSample;
-        int n = count / frameBytes;
-        if (n == 0) return Array.Empty<byte>();
-
-        // index 0 = last sample of previous block, 1..n = this block
-        var L = new float[n + 1];
-        var R = new float[n + 1];
-        for (int i = 0; i < n; i++)
-        {
-            int off = i * frameBytes;
-            float l = Read(buffer, off);
-            float r = channels > 1 ? Read(buffer, off + bytesPerSample) : l;
-            L[i + 1] = l;
-            R[i + 1] = r;
-        }
-        if (!havePrev)
-        {
-            prevL = L[1];
-            prevR = R[1];
-            havePrev = true;
-        }
-        L[0] = prevL;
-        R[0] = prevR;
-
-        var output = new byte[((int)(n / step) + 2) * 4];
-        int w = 0;
-        while (t < n)
-        {
-            int i0 = (int)t;
-            float f = (float)(t - i0);
-            float l = L[i0] + f * (L[i0 + 1] - L[i0]);
-            float r = R[i0] + f * (R[i0 + 1] - R[i0]);
-            short sl = ToShort(l);
-            short sr = ToShort(r);
-            output[w++] = (byte)sl;
-            output[w++] = (byte)(sl >> 8);
-            output[w++] = (byte)sr;
-            output[w++] = (byte)(sr >> 8);
-            t += step;
-        }
-        t -= n;
-        prevL = L[n];
-        prevR = R[n];
-
-        return w == output.Length ? output : output.AsSpan(0, w).ToArray();
-    }
-
-    private static short ToShort(float x)
-    {
-        int v = (int)MathF.Round(x * 32767f);
-        if (v > short.MaxValue) v = short.MaxValue;
-        if (v < short.MinValue) v = short.MinValue;
-        return (short)v;
+            try { AudioRouting.RecoverSpeakers(); } catch { /* ignore */ }
+            try { WindowAudioRouter.RecoverLeftovers(); } catch { /* ignore */ }
+            try { DisplayLayout.DetachVirtual(); } catch { /* ignore */ }
+        });
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+        t.Join(20000);
     }
 }

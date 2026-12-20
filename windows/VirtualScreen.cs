@@ -31,7 +31,7 @@ internal static class VirtualScreen
         var dev = FindDevice();
         if (dev == null || dev.Value.enabled) return;
         Setup.Run("pnputil.exe", $"/enable-device \"{dev.Value.id}\"", 8000);
-        Console.WriteLine("Віртуальний екран увімкнено ✅");
+        Log.Write("Віртуальний екран увімкнено ✅");
     }
 
     public static void StartSession()
@@ -44,16 +44,16 @@ internal static class VirtualScreen
             for (int i = 0; i < 20 && Monitors.GetAll().Count <= before && onRight; i++) Thread.Sleep(150);
             if (!onRight)
             {
-                Console.WriteLine("Віртуальний екран не знайдено — транслюватиму екран ноутбука.\n");
+                Log.Write("Віртуальний екран не знайдено — транслюватиму екран ноутбука.\n");
                 return;
             }
-            Console.WriteLine("Другий екран увімкнено ПРАВОРУЧ від екрана ноутбука — перетягни вікно мишкою за правий край.");
-            Console.WriteLine("Коли закриєш це вікно, екран вимкнеться, а всі вікна з нього повернуться на ноутбук.\n");
+            Log.Write("Другий екран увімкнено ПРАВОРУЧ від екрана ноутбука — перетягни вікно мишкою за правий край.");
+            Log.Write("Коли закриєш це вікно, екран вимкнеться, а всі вікна з нього повернуться на ноутбук.\n");
             ExitHooks.Add(() => DisplayLayout.DetachVirtual());
         }
         catch (Exception ex)
         {
-            Console.WriteLine("Не вдалося увімкнути віртуальний екран: " + ex.Message + "\n");
+            Log.Write("Не вдалося увімкнути віртуальний екран: " + ex.Message + "\n");
         }
     }
 }
