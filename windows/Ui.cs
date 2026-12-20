@@ -67,15 +67,13 @@ internal static class AppIcon
     public static Icon Get()
     {
         if (icon != null) return icon;
+        // same picture as the phone's home-screen icon
+        using var src = new Bitmap(new MemoryStream(HomeScreen.Icon));
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using var body = RoundRect(new Rectangle(8, 1, 16, 30), 4);
-            g.FillPath(new SolidBrush(Color.FromArgb(40, 40, 40)), body);
-            g.FillRectangle(new SolidBrush(Color.FromArgb(46, 125, 50)), 10, 4, 12, 22);
-            g.FillPolygon(Brushes.White, new[] { new Point(14, 10), new Point(14, 20), new Point(20, 15) });
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(src, new Rectangle(0, 0, 32, 32));
         }
         return icon = Icon.FromHandle(bmp.GetHicon());
     }
