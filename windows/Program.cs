@@ -15,31 +15,45 @@ namespace PhoneSpeaker;
 
 internal static class Program
 {
-    private const int IphoneAppPort = 7777; // native iOS app over USB (optional)
     private const int WebPort = 8777;       // Safari page over Wi-Fi
     public const int OutRate = 48000;
 
     private static readonly object logGate = new();
     private static string lastStatus = "";
 
-    private static void Main()
+    private static void Main(string[] args)
     {
         Monitors.MakeDpiAware();
         Console.OutputEncoding = Encoding.UTF8;
+        ExitHooks.Install();
+
+        if (args.Contains("--setup"))
+        {
+            Environment.ExitCode = Setup.RunSetupMode();
+            return;
+        }
+
         Console.Title = "PhoneSpeaker — екран і звук на айфон";
         Console.WriteLine("PhoneSpeaker — екран і звук з ноутбука на айфон");
         Console.WriteLine("Щоб вийти, просто закрий це вікно.\n");
 
-        ExitHooks.Install();
-        Console.WriteLine("Перевіряю, чи все встановлено…\n");
-        Setup.EnsureFirewall();
-        if (!Setup.EnsureVbCable())
+        Console.WriteLine("Перевіряю, чи все встановлено…");
+        var missing = Setup.Check();
+        if (missing.Count > 0)
         {
+            Console.WriteLine("Потрібно налаштувати: " + string.Join(", ", missing) + ".");
+            Setup.RunWithAdminRights();
+        }
+        Console.WriteLine();
+
+        if (!Setup.HasCable())
+        {
+            Console.WriteLine("Без VB-CABLE звук не працюватиме. Якщо його щойно встановлено — перезавантаж ноутбук.");
             Console.WriteLine("\nНатисни Enter, щоб вийти.");
             Console.ReadLine();
             return;
         }
-        Setup.EnsureVirtualDisplay();
+        Setup.WarnIfPublicNetwork();
 
         var device = PickDevice();
         if (device == null)
@@ -49,16 +63,13 @@ internal static class Program
             return;
         }
 
-        VirtualScreen.EnableForSession();
+        VirtualScreen.StartSession();
         AudioRouting.Init();
         Capture.Start(device);
         WebServer.Start(WebPort);
         PrintWebAddress();
         Console.WriteLine("Звук вікон, які ти перетягнеш на другий екран, гратиме на айфоні (змінити — ⚙ на айфоні).");
         Console.WriteLine("Закриєш вікно — звук і всі вікна повернуться на ноутбук.\n");
-
-        // Native iOS app over the USB cable (works only if the app is installed).
-        new Thread(UsbLoop) { IsBackground = true }.Start();
 
         Thread.Sleep(Timeout.Infinite);
     }
@@ -72,12 +83,12 @@ internal static class Program
             return;
         }
 
-        var url = $"http://{ips[0]}:{WebPort}";
+        var url = $"http://{ips[0]}:{WebPort}/?k={Access.Token}";
         Console.WriteLine("════════════════════════════════════════════");
         Console.WriteLine(" На айфоні (та сама Wi‑Fi мережа) відкрий у Safari:");
         Console.WriteLine($"   {url}");
         foreach (var other in ips.Skip(1))
-            Console.WriteLine($"   (або http://{other}:{WebPort})");
+            Console.WriteLine($"   (або http://{other}:{WebPort}/?k={Access.Token})");
         Console.WriteLine(" або наведи камеру айфона на QR-код:");
         Console.WriteLine("════════════════════════════════════════════");
         try
@@ -91,7 +102,7 @@ internal static class Program
         {
             // QR is optional
         }
-        Console.WriteLine("Якщо Windows спитає про доступ до мережі — натисни «Дозволити».\n");
+        Console.WriteLine("Посилання містить секретний ключ — без нього сторінка не відкриється. Не пересилай його стороннім.\n");
     }
 
     private static List<string> LocalAddresses()
@@ -123,37 +134,6 @@ internal static class Program
             if (text == lastStatus) return;
             lastStatus = text;
             Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {text}");
-        }
-    }
-
-    private static void UsbLoop()
-    {
-        bool reportedMissing = false;
-        while (true)
-        {
-            try
-            {
-                var client = Usbmux.ConnectToDevice(IphoneAppPort, out _);
-                if (client == null)
-                {
-                    Thread.Sleep(3000);
-                    continue;
-                }
-                client.NoDelay = true;
-                var stream = client.GetStream();
-                var sink = new QueuedSink(bytes => stream.Write(bytes, 0, bytes.Length));
-                AudioHub.Add(sink);
-                Status("Застосунок «Звук з ПК» підключено по кабелю ✅");
-                sink.WaitUntilDead();
-                client.Dispose();
-                Status("Застосунок на айфоні відключився.");
-                reportedMissing = false;
-            }
-            catch
-            {
-                if (!reportedMissing) reportedMissing = true;
-                Thread.Sleep(3000);
-            }
         }
     }
 
@@ -337,6 +317,23 @@ internal static class WebServer
                 if (c > 0) headers[line[..c].Trim()] = line[(c + 1)..].Trim();
             }
 
+            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?";
+            if (!Access.Allowed(query))
+            {
+                // Without the key: only a tiny page that reuses a key saved on this phone, or asks to scan the QR code.
+                if (path == "/" && !headers.ContainsKey("Sec-WebSocket-Key"))
+                {
+                    SendText(stream, "200 OK", "text/html; charset=utf-8", Access.LockedPage);
+                }
+                else
+                {
+                    SendText(stream, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden");
+                    Program.Status($"Відхилено запит без ключа з {remote}.");
+                }
+                client.Dispose();
+                return;
+            }
+
             bool isWs = headers.TryGetValue("Sec-WebSocket-Key", out var key);
             if (isWs && (path == "/ws" || path == "/video"))
             {
@@ -362,7 +359,7 @@ internal static class WebServer
                 {
                     sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
                     AudioHub.Add(sink);
-                    Program.Status("Айфон підключився через браузер ✅");
+                    Program.Status($"Айфон ({remote}) підключився ✅");
                 }
 
                 // Read (and ignore) anything from the browser until it closes.
@@ -400,6 +397,17 @@ internal static class WebServer
                 status = "200 OK";
                 type = "application/json";
             }
+            else if (path == "/api/app" || path == "/api/app/toggle")
+            {
+                if (path == "/api/app/toggle") WindowAudioRouter.ToggleTopApp();
+                var st = WindowAudioRouter.TopAppState();
+                var json = st == null
+                    ? "{\"app\":null}"
+                    : "{\"app\":\"" + JsonEscape(st.Value.name) + "\",\"onPhone\":" + (st.Value.onPhone ? "true" : "false") + "}";
+                body = Encoding.UTF8.GetBytes(json);
+                status = "200 OK";
+                type = "application/json";
+            }
             else if (path == "/screens")
             {
                 body = Encoding.UTF8.GetBytes(Monitors.Json());
@@ -424,6 +432,29 @@ internal static class WebServer
         {
             client.Dispose();
         }
+    }
+
+    private static string JsonEscape(string v)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in v)
+        {
+            if (ch == '"' || ch == '\\') sb.Append('\\').Append(ch);
+            else if (ch < ' ') sb.Append(' ');
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    private static void SendText(NetworkStream stream, string status, string type, string text)
+    {
+        var body = Encoding.UTF8.GetBytes(text);
+        var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
+                   "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+        var hb = Encoding.ASCII.GetBytes(head);
+        stream.Write(hb, 0, hb.Length);
+        stream.Write(body, 0, body.Length);
+        stream.Flush();
     }
 
     private static string? ReadHeaders(NetworkStream stream)
@@ -567,192 +598,5 @@ internal sealed class PcmConverter
         if (v > short.MaxValue) v = short.MaxValue;
         if (v < short.MinValue) v = short.MinValue;
         return (short)v;
-    }
-}
-
-/// Minimal usbmuxd client (Apple Mobile Device Service listens on 127.0.0.1:27015 on Windows).
-/// Opens a TCP tunnel over the USB cable to a port on the iPhone.
-internal static class Usbmux
-{
-    private const int MuxPort = 27015;
-    private static int tag = 1;
-
-    public static TcpClient? ConnectToDevice(int port, out string problem)
-    {
-        problem = "";
-        int? deviceId;
-        try
-        {
-            using var c = new TcpClient();
-            c.Connect("127.0.0.1", MuxPort);
-            c.ReceiveTimeout = 5000;
-            var s = c.GetStream();
-            Send(s, Plist(new Dictionary<string, object> { ["MessageType"] = "ListDevices" }));
-            deviceId = FindUsbDevice(Receive(s));
-        }
-        catch (SocketException)
-        {
-            problem = "Не бачу службу Apple на ноутбуці.";
-            return null;
-        }
-
-        if (deviceId == null)
-        {
-            problem = "Айфон по кабелю не знайдено.";
-            return null;
-        }
-
-        var client = new TcpClient();
-        try
-        {
-            client.Connect("127.0.0.1", MuxPort);
-            client.ReceiveTimeout = 5000;
-            var st = client.GetStream();
-            int swapped = ((port & 0xFF) << 8) | ((port >> 8) & 0xFF);
-            Send(st, Plist(new Dictionary<string, object>
-            {
-                ["MessageType"] = "Connect",
-                ["DeviceID"] = deviceId.Value,
-                ["PortNumber"] = swapped,
-            }));
-            var result = Receive(st);
-            long number = result.TryGetValue("Number", out var v) ? System.Convert.ToInt64(v) : -1;
-            if (number != 0)
-            {
-                client.Dispose();
-                problem = "Застосунок «Звук з ПК» на айфоні не відкритий.";
-                return null;
-            }
-            client.ReceiveTimeout = 0;
-            return client;
-        }
-        catch
-        {
-            client.Dispose();
-            throw;
-        }
-    }
-
-    private static int? FindUsbDevice(Dictionary<string, object> resp)
-    {
-        if (!resp.TryGetValue("DeviceList", out var listObj) || listObj is not List<object> list) return null;
-        foreach (var item in list)
-        {
-            if (item is not Dictionary<string, object> dev) continue;
-            var props = dev.TryGetValue("Properties", out var p) ? p as Dictionary<string, object> : null;
-            var conn = props != null && props.TryGetValue("ConnectionType", out var ct) ? ct as string : null;
-            if (conn != null && !conn.Equals("USB", StringComparison.OrdinalIgnoreCase)) continue;
-            object? id = null;
-            if (dev.TryGetValue("DeviceID", out var a)) id = a;
-            else if (props != null && props.TryGetValue("DeviceID", out var b)) id = b;
-            if (id != null) return (int)System.Convert.ToInt64(id);
-        }
-        return null;
-    }
-
-    private static byte[] Plist(Dictionary<string, object> values)
-    {
-        values["ClientVersionString"] = "phonespeaker-1.0";
-        values["ProgName"] = "PhoneSpeaker";
-        values["kLibUSBMuxVersion"] = 3;
-
-        var sb = new StringBuilder();
-        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        sb.Append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
-        sb.Append("<plist version=\"1.0\">\n<dict>\n");
-        foreach (var kv in values)
-        {
-            sb.Append("\t<key>").Append(kv.Key).Append("</key>\n");
-            switch (kv.Value)
-            {
-                case string s:
-                    sb.Append("\t<string>").Append(System.Security.SecurityElement.Escape(s)).Append("</string>\n");
-                    break;
-                case int i:
-                    sb.Append("\t<integer>").Append(i.ToString(CultureInfo.InvariantCulture)).Append("</integer>\n");
-                    break;
-                case long l:
-                    sb.Append("\t<integer>").Append(l.ToString(CultureInfo.InvariantCulture)).Append("</integer>\n");
-                    break;
-                default:
-                    throw new ArgumentException("Unsupported plist value");
-            }
-        }
-        sb.Append("</dict>\n</plist>\n");
-        return Encoding.UTF8.GetBytes(sb.ToString());
-    }
-
-    private static void Send(NetworkStream s, byte[] payload)
-    {
-        var header = new byte[16];
-        BitConverter.GetBytes(16 + payload.Length).CopyTo(header, 0);
-        BitConverter.GetBytes(1).CopyTo(header, 4);
-        BitConverter.GetBytes(8).CopyTo(header, 8);
-        BitConverter.GetBytes(tag++).CopyTo(header, 12);
-        s.Write(header, 0, header.Length);
-        s.Write(payload, 0, payload.Length);
-    }
-
-    private static Dictionary<string, object> Receive(NetworkStream s)
-    {
-        var header = ReadExact(s, 16);
-        int length = BitConverter.ToInt32(header, 0);
-        if (length < 16 || length > 1 << 20) throw new IOException("bad usbmux reply");
-        var body = ReadExact(s, length - 16);
-        return ParsePlist(body) as Dictionary<string, object> ?? new Dictionary<string, object>();
-    }
-
-    private static byte[] ReadExact(NetworkStream s, int count)
-    {
-        var buf = new byte[count];
-        int got = 0;
-        while (got < count)
-        {
-            int r = s.Read(buf, got, count - got);
-            if (r <= 0) throw new IOException("usbmux closed the connection");
-            got += r;
-        }
-        return buf;
-    }
-
-    private static object ParsePlist(byte[] body)
-    {
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-        using var reader = XmlReader.Create(new MemoryStream(body), settings);
-        var doc = XDocument.Load(reader);
-        var first = doc.Root?.Elements().FirstOrDefault();
-        return first == null ? new Dictionary<string, object>() : ParseElement(first);
-    }
-
-    private static object ParseElement(XElement e)
-    {
-        switch (e.Name.LocalName)
-        {
-            case "dict":
-                var dict = new Dictionary<string, object>();
-                string? key = null;
-                foreach (var child in e.Elements())
-                {
-                    if (child.Name.LocalName == "key") key = child.Value;
-                    else if (key != null)
-                    {
-                        dict[key] = ParseElement(child);
-                        key = null;
-                    }
-                }
-                return dict;
-            case "array":
-                return e.Elements().Select(ParseElement).ToList();
-            case "integer":
-                return long.TryParse(e.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0L;
-            case "real":
-                return double.TryParse(e.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0.0;
-            case "true":
-                return true;
-            case "false":
-                return false;
-            default:
-                return e.Value;
-        }
     }
 }

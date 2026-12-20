@@ -9,33 +9,6 @@ permissions:
   contents: write
 
 jobs:
-  ios:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        working-directory: ios
-        run: xcodegen generate
-      - name: Build unsigned app
-        working-directory: ios
-        run: |
-          xcodebuild -project PhoneSpeaker.xcodeproj -scheme PhoneSpeaker \
-            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-      - name: Package .ipa
-        working-directory: ios
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/PhoneSpeaker.app Payload/
-          zip -qry ../PhoneSpeaker.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios
-          path: PhoneSpeaker.ipa
-
   windows:
     runs-on: windows-latest
     steps:
@@ -54,7 +27,7 @@ jobs:
           path: out/PhoneSpeaker.exe
 
   release:
-    needs: [ios, windows]
+    needs: [windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -66,6 +39,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
-          gh release create latest dist/PhoneSpeaker.ipa dist/PhoneSpeaker.exe \
+          gh release create latest dist/PhoneSpeaker.exe \
             --repo "${{ github.repository }}" --title "PhoneSpeaker" \
-            --notes "Остання збірка: PhoneSpeaker.ipa для айфона, PhoneSpeaker.exe для ноутбука."
+            --notes "Остання збірка PhoneSpeaker.exe. Запусти на ноутбуці й відскануй QR-код айфоном."

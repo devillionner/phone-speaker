@@ -1,52 +1,59 @@
 namespace PhoneSpeaker;
 
-/// Turns the Virtual Display Driver monitor on while PhoneSpeaker runs and off when it closes,
+/// The Virtual Display Driver monitor: the driver stays enabled, and PhoneSpeaker attaches the monitor to the
+/// desktop while it runs and detaches it on exit (a normal display setting — no admin rights needed),
 /// so windows return to the laptop screen automatically.
 internal static class VirtualScreen
 {
-    private static string? instanceId;
-
-    public static void EnableForSession()
-    {
-        try
-        {
-            instanceId = FindInstanceId();
-            if (instanceId == null) return;
-
-            int before = Monitors.GetAll().Count;
-            Setup.Run("pnputil.exe", $"/enable-device \"{instanceId}\"", 8000);
-
-            // Give Windows a moment to add the monitor.
-            for (int i = 0; i < 30 && Monitors.GetAll().Count <= before; i++) Thread.Sleep(200);
-            bool onRight = false;
-            for (int i = 0; i < 5 && !(onRight = DisplayLayout.PlaceVirtualOnRight()); i++) Thread.Sleep(500);
-            Console.WriteLine("Віртуальний екран увімкнено. Він вимкнеться, коли закриєш це вікно,");
-            Console.WriteLine("і всі вікна з нього повернуться на екран ноутбука.");
-            Console.WriteLine(onRight
-                ? "Він стоїть ПРАВОРУЧ від екрана ноутбука — просто перетягни вікно мишкою за правий край.\n"
-                : "Щоб перенести вікно на віртуальний екран — Win + Shift + →.\n");
-
-            ExitHooks.Add(() => Setup.Run("pnputil.exe", $"/disable-device \"{instanceId}\"", 4000));
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine("Не вдалося керувати віртуальним екраном: " + ex.Message + "\n");
-        }
-    }
-
-    public static string? FindInstanceId()
+    public static (string id, bool enabled)? FindDevice()
     {
         try
         {
             var output = Setup.Run("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"(Get-PnpDevice -ErrorAction SilentlyContinue | " +
+                "-NoProfile -NonInteractive -Command \"Get-PnpDevice -ErrorAction SilentlyContinue | " +
                 "Where-Object { $_.InstanceId -like 'ROOT\\MTTVDD*' -or $_.FriendlyName -like '*Virtual Display*' -or $_.FriendlyName -like '*MttVDD*' } | " +
-                "Select-Object -First 1).InstanceId\"", 20000).Trim();
-            return string.IsNullOrWhiteSpace(output) ? null : output.Split('\n')[0].Trim();
+                "Select-Object -First 1 | ForEach-Object { $_.InstanceId + '|' + $_.Status }\"", 20000).Trim();
+            if (string.IsNullOrWhiteSpace(output)) return null;
+            var line = output.Split('\n')[0].Trim();
+            var parts = line.Split('|');
+            bool enabled = parts.Length < 2 || parts[1].Trim().Equals("OK", StringComparison.OrdinalIgnoreCase);
+            return (parts[0].Trim(), enabled);
         }
         catch
         {
             return null;
+        }
+    }
+
+    /// Admin only (setup mode): make sure the driver device is enabled.
+    public static void EnableDevice()
+    {
+        var dev = FindDevice();
+        if (dev == null || dev.Value.enabled) return;
+        Setup.Run("pnputil.exe", $"/enable-device \"{dev.Value.id}\"", 8000);
+        Console.WriteLine("Віртуальний екран увімкнено ✅");
+    }
+
+    public static void StartSession()
+    {
+        try
+        {
+            int before = Monitors.GetAll().Count;
+            bool onRight = false;
+            for (int i = 0; i < 6 && !(onRight = DisplayLayout.AttachVirtualOnRight()); i++) Thread.Sleep(500);
+            for (int i = 0; i < 20 && Monitors.GetAll().Count <= before && onRight; i++) Thread.Sleep(150);
+            if (!onRight)
+            {
+                Console.WriteLine("Віртуальний екран не знайдено — транслюватиму екран ноутбука.\n");
+                return;
+            }
+            Console.WriteLine("Другий екран увімкнено ПРАВОРУЧ від екрана ноутбука — перетягни вікно мишкою за правий край.");
+            Console.WriteLine("Коли закриєш це вікно, екран вимкнеться, а всі вікна з нього повернуться на ноутбук.\n");
+            ExitHooks.Add(() => DisplayLayout.DetachVirtual());
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("Не вдалося увімкнути віртуальний екран: " + ex.Message + "\n");
         }
     }
 }

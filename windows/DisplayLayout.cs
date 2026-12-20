@@ -72,49 +72,65 @@ internal static class DisplayLayout
     private const int CDS_UPDATEREGISTRY = 0x1;
     private const int CDS_NORESET = 0x10000000;
 
-    /// Returns true if the virtual screen is (now) to the right of the main screen.
-    public static bool PlaceVirtualOnRight()
+    private static (string? primary, string? virt, bool virtAttached) FindDevices()
+    {
+        string? primary = null, virt = null;
+        bool attached = false;
+        for (int i = 0; ; i++)
+        {
+            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
+            var desc = dd.DeviceString ?? "";
+            bool isVirtual = desc.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
+                             desc.Contains("MttVDD", StringComparison.OrdinalIgnoreCase) ||
+                             desc.Contains("IddSample", StringComparison.OrdinalIgnoreCase);
+            bool isAttached = (dd.StateFlags & ATTACHED_TO_DESKTOP) != 0;
+            if ((dd.StateFlags & PRIMARY_DEVICE) != 0) primary = dd.DeviceName;
+            else if (isVirtual && (virt == null || (isAttached && !attached)))
+            {
+                virt = dd.DeviceName;
+                attached = isAttached;
+            }
+        }
+        return (primary, virt, attached);
+    }
+
+    /// Attaches the virtual monitor (if needed) at 1920×1080, to the right of the main screen.
+    /// Returns true if it is attached and placed. Works without admin rights.
+    public static bool AttachVirtualOnRight()
     {
         try
         {
-            string? primary = null, virt = null;
-            for (int i = 0; ; i++)
-            {
-                var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
-                if ((dd.StateFlags & ATTACHED_TO_DESKTOP) == 0) continue;
-                var desc = dd.DeviceString ?? "";
-                bool isVirtual = desc.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
-                                 desc.Contains("MttVDD", StringComparison.OrdinalIgnoreCase) ||
-                                 desc.Contains("IddSample", StringComparison.OrdinalIgnoreCase);
-                if ((dd.StateFlags & PRIMARY_DEVICE) != 0) primary = dd.DeviceName;
-                else if (isVirtual) virt = dd.DeviceName;
-            }
+            var (primary, virt, attached) = FindDevices();
             if (primary == null || virt == null) return false;
 
             var pm = NewDevMode();
             if (!EnumDisplaySettings(primary, ENUM_CURRENT_SETTINGS, ref pm)) return false;
-            var vm = NewDevMode();
-            if (!EnumDisplaySettings(virt, ENUM_CURRENT_SETTINGS, ref vm)) return false;
-
             int wantX = pm.dmPositionX + pm.dmPelsWidth;
             int wantY = pm.dmPositionY;
             var mode = PickMode(virt);
-            bool posOk = vm.dmPositionX == wantX && vm.dmPositionY == wantY;
-            bool sizeOk = mode == null || (vm.dmPelsWidth == mode.Value.w && vm.dmPelsHeight == mode.Value.h);
-            if (posOk && sizeOk) return true;
 
-            vm.dmFields = DM_POSITION;
+            var vm = NewDevMode();
+            bool haveCurrent = attached && EnumDisplaySettings(virt, ENUM_CURRENT_SETTINGS, ref vm);
+            if (haveCurrent)
+            {
+                bool posOk = vm.dmPositionX == wantX && vm.dmPositionY == wantY;
+                bool sizeOk = mode == null || (vm.dmPelsWidth == mode.Value.w && vm.dmPelsHeight == mode.Value.h);
+                if (posOk && sizeOk) return true;
+            }
+            else
+            {
+                vm = NewDevMode();
+            }
+
+            var size = mode ?? (haveCurrent && vm.dmPelsWidth > 0 ? (vm.dmPelsWidth, vm.dmPelsHeight) : (1920, 1080));
+            vm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
             vm.dmPositionX = wantX;
             vm.dmPositionY = wantY;
-            if (!sizeOk)
-            {
-                vm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
-                vm.dmPelsWidth = mode!.Value.w;
-                vm.dmPelsHeight = mode.Value.h;
-            }
+            vm.dmPelsWidth = size.Item1;
+            vm.dmPelsHeight = size.Item2;
             int r = ChangeDisplaySettingsEx(virt, ref vm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
-            if (r != 0 && !sizeOk)
+            if (r != 0 && haveCurrent)
             {
                 // resolution refused — at least fix the position
                 EnumDisplaySettings(virt, ENUM_CURRENT_SETTINGS, ref vm);
@@ -125,11 +141,33 @@ internal static class DisplayLayout
             }
             if (r != 0) return false;
             ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
-            return true;
+            return FindDevices().virtAttached;
         }
         catch
         {
             return false;
+        }
+    }
+
+    /// Removes the virtual monitor from the desktop (like "Disconnect this display"); windows move to the laptop screen.
+    public static void DetachVirtual()
+    {
+        try
+        {
+            var (_, virt, attached) = FindDevices();
+            if (virt == null || !attached) return;
+            var vm = NewDevMode();
+            vm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+            vm.dmPositionX = 0;
+            vm.dmPositionY = 0;
+            vm.dmPelsWidth = 0;
+            vm.dmPelsHeight = 0;
+            ChangeDisplaySettingsEx(virt, ref vm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+            ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+        }
+        catch
+        {
+            // best effort
         }
     }
 

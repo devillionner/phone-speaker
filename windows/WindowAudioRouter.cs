@@ -14,6 +14,9 @@ internal static class WindowAudioRouter
     private static readonly Dictionary<string, HashSet<int>> routed = new(StringComparer.OrdinalIgnoreCase); // exe path → routed pids
     private static IAudioPolicyConfigFactory? factory;
     private static bool started;
+    private static readonly HashSet<string> laptopOverride = new(StringComparer.OrdinalIgnoreCase); // apps on the iPhone screen the user sent back to the laptop
+    private static string? topApp; // topmost app window on the iPhone screen
+    private static readonly Dictionary<string, string> names = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -23,13 +26,52 @@ internal static class WindowAudioRouter
 
     public static void SetTarget(MonitorInfo? monitor)
     {
-        lock (gate) target = monitor;
+        lock (gate)
+        {
+            target = monitor;
+            if (monitor == null) topApp = null;
+        }
         if (!started)
         {
             started = true;
             new Thread(Loop) { IsBackground = true }.Start();
             ExitHooks.Add(ClearAll);
         }
+    }
+
+    /// Topmost app on the iPhone screen: (display name, true = its sound is on the iPhone). null = no app there / mode off.
+    public static (string name, bool onPhone)? TopAppState()
+    {
+        lock (gate)
+        {
+            if (target == null || topApp == null) return null;
+            return (DisplayName(topApp), !laptopOverride.Contains(topApp));
+        }
+    }
+
+    /// Switches the sound of the topmost app on the iPhone screen between iPhone and laptop.
+    public static void ToggleTopApp()
+    {
+        lock (gate)
+        {
+            if (target == null || topApp == null) return;
+            if (!laptopOverride.Remove(topApp)) laptopOverride.Add(topApp);
+        }
+    }
+
+    private static string DisplayName(string exe)
+    {
+        if (names.TryGetValue(exe, out var n)) return n;
+        try
+        {
+            var d = FileVersionInfo.GetVersionInfo(exe).FileDescription;
+            n = string.IsNullOrWhiteSpace(d) ? Path.GetFileNameWithoutExtension(exe) : d.Trim();
+        }
+        catch
+        {
+            n = Path.GetFileNameWithoutExtension(exe);
+        }
+        return names[exe] = n;
     }
 
     public static void ClearAll()
@@ -69,8 +111,15 @@ internal static class WindowAudioRouter
             {
                 MonitorInfo? t;
                 lock (gate) t = target;
-                var want = t == null ? new Dictionary<string, int>() : AppsOnMonitor(t);
+                var onScreen = t == null ? new Dictionary<string, int>() : AppsOnMonitor(t);
                 var cableId = AudioRouting.CableRenderId();
+                Dictionary<string, int> want;
+                lock (gate)
+                {
+                    topApp = onScreen.Keys.FirstOrDefault(); // EnumWindows goes top-to-bottom, so the first one is on top
+                    laptopOverride.RemoveWhere(e => !onScreen.ContainsKey(e)); // left the iPhone screen → back to default next time
+                    want = onScreen.Where(kv => !laptopOverride.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                }
 
                 // Browsers and many apps play sound from helper processes with the same .exe — find them too.
                 var audioPids = want.Count == 0 ? new Dictionary<string, HashSet<int>>() : AudioSessionPids(want);

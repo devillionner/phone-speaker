@@ -24,6 +24,14 @@ internal static class PlayerPage
   #gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:3;
     display:none;background:rgba(60,60,60,.55);color:#fff;border:0;border-radius:50%;width:44px;height:44px;font-size:22px}
   body.on #gear{display:block}
+  #appsnd{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 54px);z-index:3;
+    display:none;background:rgba(60,60,60,.55);color:#fff;border:0;border-radius:22px;height:44px;min-width:44px;
+    padding:0 10px;font-size:18px;white-space:nowrap}
+  body.on.hasapp #appsnd{display:block}
+  #appname{position:fixed;right:calc(max(12px,env(safe-area-inset-right)) + 0px);top:calc(max(12px,env(safe-area-inset-top)) + 104px);
+    z-index:3;display:none;background:rgba(0,0,0,.6);color:#ddd;font-size:13px;padding:4px 8px;border-radius:8px;max-width:60vw;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.on.hasapp.showname #appname{display:block}
   h2{margin:8px 0 18px}
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
@@ -48,6 +56,8 @@ internal static class PlayerPage
 <canvas id="v"></canvas>
 <div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
 <button id="gear" aria-label="Налаштування">⚙</button>
+<button id="appsnd" aria-label="Звук цього вікна">🔊📱</button>
+<div id="appname"></div>
 <div id="start">
   <h2>📺 Екран і звук з ПК</h2>
 
@@ -92,6 +102,9 @@ internal static class PlayerPage
 <video id="nosleep" playsinline muted loop
   style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none"></video>
 <script>
+const KEY = new URLSearchParams(location.search).get('k') || '';
+try { if (KEY) localStorage.setItem('k', KEY); } catch (e) {}
+const withKey = u => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
 const RATE = 48000;
 let ctx, master, dest, ws, vws, playHead = 0, started = false, lastMsg = 0, lastFrame = 0, frames = 0, sound = 'phone';
 const $ = id => document.getElementById(id);
@@ -110,6 +123,28 @@ cv.onclick = () => document.body.classList.remove('panel');
 
 function showVideo() { return show.value !== 'none'; }
 
+// Sound button for the app on top of the iPhone screen: 🔊📱 = its sound on the iPhone, 🔊💻 = on the laptop.
+let nameTimer = null;
+function showApp(j, announce) {
+  const has = !!(j && j.app);
+  document.body.classList.toggle('hasapp', has);
+  if (!has) return;
+  $('appsnd').textContent = j.onPhone ? '🔊📱' : '🔊💻';
+  $('appname').textContent = j.app + (j.onPhone ? ' — звук на айфоні' : ' — звук на ноутбуці');
+  if (announce) {
+    document.body.classList.add('showname');
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => document.body.classList.remove('showname'), 2500);
+  }
+}
+function pollApp() {
+  if (!started || !showVideo() || sound !== 'phone') { document.body.classList.remove('hasapp'); return; }
+  fetch(withKey('/api/app')).then(r => r.json()).then(j => showApp(j, false)).catch(() => {});
+}
+$('appsnd').onclick = () => {
+  fetch(withKey('/api/app/toggle')).then(r => r.json()).then(j => showApp(j, true)).catch(() => {});
+};
+
 function updateHint() {
   const h = $('shint');
   if (sound !== 'phone') h.textContent = 'Весь звук грає на ноутбуці.';
@@ -119,7 +154,7 @@ function updateHint() {
 }
 function sendMode() {
   updateHint();
-  fetch('/api/mode?sound=' + sound + '&show=' + encodeURIComponent(show.value)).catch(() => {});
+  fetch(withKey('/api/mode?sound=' + sound + '&show=' + encodeURIComponent(show.value))).catch(() => {});
 }
 function setSound(s, push) {
   sound = s;
@@ -131,9 +166,9 @@ function setSound(s, push) {
 }
 sp.onclick = () => setSound('phone', true);
 sl.onclick = () => setSound('laptop', true);
-fetch('/api/state').then(r => r.json()).then(j => setSound(j.sound === 'laptop' ? 'laptop' : 'phone', false)).catch(() => {});
+fetch(withKey('/api/state')).then(r => r.json()).then(j => setSound(j.sound === 'laptop' ? 'laptop' : 'phone', false)).catch(() => {});
 
-fetch('/screens').then(r => r.json()).then(list => {
+fetch(withKey('/screens')).then(r => r.json()).then(list => {
   if (!list.length) return;
   show.innerHTML = '';
   const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; show.appendChild(o); };
@@ -186,10 +221,11 @@ $('go').onclick = async () => {
   connectAudio();
   startVideo();
   setInterval(tick, 500);
+  setInterval(pollApp, 1000);
 };
 
 function connectAudio() {
-  ws = new WebSocket('ws://' + location.host + '/ws');
+  ws = new WebSocket(withKey('ws://' + location.host + '/ws'));
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => sendMode();
   ws.onmessage = e => play(e.data);
@@ -221,7 +257,7 @@ function startVideo() {
   if (!showVideo()) { document.body.classList.remove('on', 'panel'); return; }
   document.body.classList.add('on');
   document.body.classList.remove('panel');
-  const sock = new WebSocket('ws://' + location.host + '/video?screen=' + show.value + '&w=' + q.value);
+  const sock = new WebSocket(withKey('ws://' + location.host + '/video?screen=' + show.value + '&w=' + q.value));
   sock.binaryType = 'arraybuffer';
   sock.onmessage = e => frame(e.data);
   sock.onclose = () => setTimeout(() => { if (vws === sock && showVideo()) startVideo(); }, 1000);
