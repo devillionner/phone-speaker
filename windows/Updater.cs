@@ -33,49 +33,6 @@ internal static class Updater
         return Download(found.Value.url) && Apply(form);
     }
 
-    /// While running: checks for a new version from time to time, downloads it quietly
-    /// and restarts into it as soon as no phone is watching.
-    public static void StartBackgroundChecks(MainForm form)
-    {
-        new Thread(() =>
-        {
-            Thread.Sleep(TimeSpan.FromMinutes(2));
-            string? ready = null;
-            bool told = false;
-            while (true)
-            {
-                try
-                {
-                    if (ready == null)
-                    {
-                        var found = Find();
-                        if (found != null && Download(found.Value.url)) ready = found.Value.tag;
-                    }
-                    if (ready != null)
-                    {
-                        if (WebServer.Viewers == 0)
-                        {
-                            Thread.Sleep(TimeSpan.FromSeconds(20)); // make sure the phone really left (not just reloading)
-                            if (WebServer.Viewers == 0)
-                            {
-                                Log.Write($"Встановлюю нову версію {ready}…");
-                                if (Apply(form)) return;
-                                ready = null;
-                            }
-                        }
-                        else if (!told)
-                        {
-                            told = true;
-                            Log.Write($"Завантажено нову версію {ready} — встановлю, щойно телефон відключиться.");
-                        }
-                    }
-                }
-                catch { /* try again later */ }
-                Thread.Sleep(ready != null ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(20));
-            }
-        }) { IsBackground = true }.Start();
-    }
-
     private static (string tag, string url)? Find()
     {
         try

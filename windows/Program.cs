@@ -104,7 +104,6 @@ internal static class Program
             Capture.Start(device);
             WebServer.Start(WebPort);
             Ffmpeg.PrepareInBackground();
-            Updater.StartBackgroundChecks(form);
 
             var ips = LocalAddresses();
             if (ips.Count == 0)
