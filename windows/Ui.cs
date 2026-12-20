@@ -209,7 +209,7 @@ internal static class Theme
 /// Main window: one glass card with the QR code, a status line and two buttons. Drawn by hand (Work OS style).
 internal sealed class MainForm : Form
 {
-    private enum Hit { None, Hide, Copy, More, Url }
+    private enum Hit { None, Hide, Copy, More, Url, Devices, ModalOk, ModalOutside }
 
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip moreMenu;
@@ -226,7 +226,8 @@ internal sealed class MainForm : Form
 
     // layout (pixels, already scaled)
     private float S = 1;
-    private RectangleF rTitle, rStatus, rCard, rTile, rCaption, rUrl, rHint, rHide, rCopy, rMore;
+    private RectangleF rTitle, rStatus, rCard, rTile, rCaption, rUrl, rDevices, rHint, rHide, rCopy, rMore, rModal, rModalOk;
+    private bool modal;
 
     public event Action? UninstallRequested;
 
@@ -319,11 +320,23 @@ internal sealed class MainForm : Form
         int n = Viewers?.Invoke() ?? 0;
         return n switch
         {
-            0 => ("Готово — чекаю на телефон", Theme.Dim),
+            0 => ("Готово — чекаю на пристрій", Theme.Dim),
             1 => ("Підключено 1 пристрій", Theme.Ok),
             _ => ($"Підключено пристроїв: {n}", Theme.Ok),
         };
     }
+
+    private static readonly string IconFont =
+        System.Drawing.FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    private const string GlyphPhone = "\uE8EA", GlyphTablet = "\uE70A", GlyphTv = "\uE7F4", GlyphLaptop = "\uE7F8", GlyphChevron = "\uE76C";
+    private Font Glyphs(float px) => new(IconFont, px * S, FontStyle.Regular, GraphicsUnit.Pixel);
+
+    private static readonly string[] ModalText =
+    {
+        "Підходить будь-який пристрій із браузером: Android, iPad, телевізор, інший комп'ютер.",
+        "Немає камери? Натисни «Скопіювати посилання» і відкрий його в браузері на тому пристрої.",
+        "Пристрій має бути в тій самій Wi‑Fi мережі, що й цей ноутбук.",
+    };
 
     private const string Hint = "Перетягни вікно за правий край екрана — воно з'явиться на телефоні разом зі звуком.";
 
@@ -349,7 +362,10 @@ internal sealed class MainForm : Form
         rUrl = new RectangleF(pad + cardPad, cy, inner - 2 * cardPad, 16 * S);
         cy += 16 * S + cardPad;
         rCard = new RectangleF(pad, cardTop, inner, cy - cardTop);
-        y = rCard.Bottom + 16 * S;
+        y = rCard.Bottom + 10 * S;
+
+        rDevices = new RectangleF(pad, y, inner, 58 * S);
+        y = rDevices.Bottom + 16 * S;
 
         float hintH = Measure(Hint, 12.5f, inner);
         rHint = new RectangleF(pad, y, inner, hintH);
@@ -500,16 +516,92 @@ internal sealed class MainForm : Form
                 copiedAt != DateTime.MinValue ? Theme.Ok : hover == Hit.Url ? Theme.Ink2 : Theme.Dim,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
+        // «Підключити інший пристрій» — row that opens the help
+        using (var path = Theme.Round(rDevices, 16 * S))
+        {
+            bool hot = hover == Hit.Devices && !modal;
+            using var b = new SolidBrush(hot ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(15, 255, 255, 255));
+            g.FillPath(b, path);
+            using var pen = new Pen(hot ? Theme.LineStrong : Color.FromArgb(30, 255, 255, 255));
+            g.DrawPath(pen, path);
+            var circle = new RectangleF(rDevices.X + 14 * S, rDevices.Y + (rDevices.Height - 32 * S) / 2, 32 * S, 32 * S);
+            using var cb = new SolidBrush(Color.FromArgb(20, 255, 255, 255));
+            g.FillEllipse(cb, circle);
+            using (var fi = Glyphs(16))
+                TextRenderer.DrawText(g, GlyphTv, fi, Rectangle.Round(circle), Theme.Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            float tx = circle.Right + 12 * S, tw2 = rDevices.Right - 36 * S - tx;
+            using (var f1 = F(13.5f, FontStyle.Bold))
+                TextRenderer.DrawText(g, "Підключити інший пристрій", f1, Rectangle.Round(new RectangleF(tx, rDevices.Y + 11 * S, tw2, 20 * S)), Theme.Text,
+                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            using (var f2 = F(11.5f))
+                TextRenderer.DrawText(g, "Телевізор, ноутбук, планшет", f2, Rectangle.Round(new RectangleF(tx, rDevices.Y + 31 * S, tw2, 18 * S)), Theme.Dim,
+                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            using (var fc = Glyphs(12))
+                TextRenderer.DrawText(g, GlyphChevron, fc, Rectangle.Round(new RectangleF(rDevices.Right - 34 * S, rDevices.Y, 22 * S, rDevices.Height)),
+                    hot ? Theme.Text : Theme.Ink2, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
         using (var f = F(12.5f))
             TextRenderer.DrawText(g, Hint, f, Rectangle.Round(new RectangleF(rHint.X, rHint.Y, rHint.Width, rHint.Height + 4 * S)), Theme.Dim, Wrap);
 
         Pill(g, rHide, "Сховати в трей", true, Hit.Hide);
         Pill(g, rCopy, copiedAt != DateTime.MinValue ? "Скопійовано ✓" : "Скопіювати посилання", false, Hit.Copy);
+
+        if (modal) PaintModal(g);
+    }
+
+    private void PaintModal(Graphics g)
+    {
+        using (var scrim = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
+            g.FillRectangle(scrim, ClientRectangle);
+
+        float pad = 22 * S, w = ClientSize.Width - 2 * 24 * S, inner = w - 2 * pad;
+        float h = pad + 24 * S + 14 * S + 30 * S + 12 * S;
+        foreach (var t in ModalText) h += Measure(t, 13, inner) + 10 * S;
+        h += 8 * S + 42 * S + pad;
+        rModal = new RectangleF(24 * S, (ClientSize.Height - h) / 2, w, h);
+
+        using (var path = Theme.Round(rModal, 24 * S))
+        {
+            using var b = new SolidBrush(Color.FromArgb(246, 20, 21, 25));
+            g.FillPath(b, path);
+            using var pen = new Pen(Theme.LineStrong);
+            g.DrawPath(pen, path);
+        }
+        float x = rModal.X + pad, y = rModal.Y + pad;
+        using (var ft = F(17, FontStyle.Bold))
+            TextRenderer.DrawText(g, "Інші пристрої", ft, new Point((int)x, (int)y), Theme.Text, TextFormatFlags.NoPadding);
+        y += 24 * S + 14 * S;
+        using (var fi = Glyphs(22))
+        {
+            float ix = x;
+            foreach (var glyph in new[] { GlyphPhone, GlyphTablet, GlyphTv, GlyphLaptop })
+            {
+                TextRenderer.DrawText(g, glyph, fi, new Point((int)ix, (int)y), Color.FromArgb(214, 214, 211), TextFormatFlags.NoPadding);
+                ix += 36 * S;
+            }
+        }
+        y += 30 * S + 12 * S;
+        using (var fb = F(13))
+        {
+            foreach (var t in ModalText)
+            {
+                float th = Measure(t, 13, inner);
+                TextRenderer.DrawText(g, t, fb, Rectangle.Round(new RectangleF(x, y, inner, th + 4 * S)), Theme.Ink2, Wrap);
+                y += th + 10 * S;
+            }
+        }
+        y += 8 * S;
+        rModalOk = new RectangleF(x, y, inner, 42 * S);
+        Pill(g, rModalOk, "Зрозуміло", true, Hit.ModalOk);
     }
 
     // ---------- mouse ----------
     private Hit HitTest(Point p)
     {
+        if (modal) return rModalOk.Contains(p) ? Hit.ModalOk : rModal.Contains(p) ? Hit.None : Hit.ModalOutside;
+        if (rDevices.Contains(p)) return Hit.Devices;
         if (rHide.Contains(p)) return Hit.Hide;
         if (rCopy.Contains(p) && url.Length > 0) return Hit.Copy;
         if (rMore.Contains(p)) return Hit.More;
@@ -523,7 +615,7 @@ internal sealed class MainForm : Form
         var h = HitTest(e.Location);
         if (h == hover) return;
         hover = h;
-        Cursor = h == Hit.None ? Cursors.Default : Cursors.Hand;
+        Cursor = h == Hit.None || h == Hit.ModalOutside ? Cursors.Default : Cursors.Hand;
         tip.SetToolTip(this, h switch
         {
             Hit.Url => "Натисни, щоб скопіювати. Посилання містить секретний ключ — не пересилай його стороннім.",
@@ -560,12 +652,29 @@ internal sealed class MainForm : Form
         switch (was)
         {
             case Hit.Hide: HideToTray(); break;
+            case Hit.Devices: modal = true; hover = Hit.None; Invalidate(); break;
+            case Hit.ModalOk:
+            case Hit.ModalOutside: CloseModal(); break;
             case Hit.Copy:
             case Hit.Url: CopyLink(); break;
             case Hit.More:
                 moreMenu.Show(this, new Point((int)rMore.Right, (int)(rMore.Bottom + 6 * S)), ToolStripDropDownDirection.BelowLeft);
                 break;
         }
+    }
+
+    private void CloseModal()
+    {
+        modal = false;
+        hover = HitTest(PointToClient(MousePosition));
+        Cursor = hover == Hit.None ? Cursors.Default : Cursors.Hand;
+        Invalidate();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (modal && (keyData == Keys.Escape || keyData == Keys.Enter)) { CloseModal(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void CopyLink()
