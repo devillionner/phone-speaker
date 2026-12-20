@@ -67,6 +67,8 @@ internal static class DisplayLayout
     private const int PRIMARY_DEVICE = 0x4;
     private const int ENUM_CURRENT_SETTINGS = -1;
     private const int DM_POSITION = 0x20;
+    private const int DM_PELSWIDTH = 0x80000;
+    private const int DM_PELSHEIGHT = 0x100000;
     private const int CDS_UPDATEREGISTRY = 0x1;
     private const int CDS_NORESET = 0x10000000;
 
@@ -97,12 +99,30 @@ internal static class DisplayLayout
 
             int wantX = pm.dmPositionX + pm.dmPelsWidth;
             int wantY = pm.dmPositionY;
-            if (vm.dmPositionX == wantX && vm.dmPositionY == wantY) return true;
+            var mode = PickMode(virt);
+            bool posOk = vm.dmPositionX == wantX && vm.dmPositionY == wantY;
+            bool sizeOk = mode == null || (vm.dmPelsWidth == mode.Value.w && vm.dmPelsHeight == mode.Value.h);
+            if (posOk && sizeOk) return true;
 
             vm.dmFields = DM_POSITION;
             vm.dmPositionX = wantX;
             vm.dmPositionY = wantY;
+            if (!sizeOk)
+            {
+                vm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
+                vm.dmPelsWidth = mode!.Value.w;
+                vm.dmPelsHeight = mode.Value.h;
+            }
             int r = ChangeDisplaySettingsEx(virt, ref vm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+            if (r != 0 && !sizeOk)
+            {
+                // resolution refused — at least fix the position
+                EnumDisplaySettings(virt, ENUM_CURRENT_SETTINGS, ref vm);
+                vm.dmFields = DM_POSITION;
+                vm.dmPositionX = wantX;
+                vm.dmPositionY = wantY;
+                r = ChangeDisplaySettingsEx(virt, ref vm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+            }
             if (r != 0) return false;
             ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
             return true;
@@ -111,6 +131,22 @@ internal static class DisplayLayout
         {
             return false;
         }
+    }
+
+    /// Best resolution for a phone in landscape: 1920×1080 if offered, else the largest 16:9 mode up to 1920 wide.
+    private static (int w, int h)? PickMode(string device)
+    {
+        var modes = new List<(int w, int h)>();
+        for (int i = 0; i < 2000; i++)
+        {
+            var m = NewDevMode();
+            if (!EnumDisplaySettings(device, i, ref m)) break;
+            modes.Add((m.dmPelsWidth, m.dmPelsHeight));
+        }
+        if (modes.Contains((1920, 1080))) return (1920, 1080);
+        var wide = modes.Where(m => m.w <= 1920 && m.h > 0 && Math.Abs(m.w / (double)m.h - 16.0 / 9) < 0.02)
+                        .OrderByDescending(m => m.w).ToList();
+        return wide.Count > 0 ? wide[0] : null;
     }
 
     private static DEVMODE NewDevMode() => new()

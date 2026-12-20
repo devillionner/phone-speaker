@@ -20,16 +20,22 @@ internal static class PlayerPage
   body.on #v{display:block}
   body.on #start{display:none}
   body.on.panel #start{display:block;position:fixed;left:0;right:0;top:0;z-index:2;max-width:none;
-    background:rgba(20,20,20,.93);max-height:100vh;overflow:auto;box-sizing:border-box}
+    background:rgba(20,20,20,.94);max-height:100vh;overflow:auto;box-sizing:border-box}
   #gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:3;
     display:none;background:rgba(60,60,60,.55);color:#fff;border:0;border-radius:50%;width:44px;height:44px;font-size:22px}
   body.on #gear{display:block}
-  button.big{font-size:22px;padding:18px;border-radius:14px;border:0;background:#2e7d32;color:#fff;width:100%;margin-top:8px}
-  h2{margin:8px 0 12px}
-  label{display:block;margin:14px 0;font-size:16px}
-  select,input[type=range]{width:100%;margin-top:6px;font-size:16px}
-  .s{margin:14px 0;font-size:16px;color:#ccc}
-  .h{color:#999;font-size:13px;line-height:1.4}
+  h2{margin:8px 0 18px}
+  .row{margin:18px 0}
+  .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
+  select,input[type=range]{width:100%;font-size:17px}
+  .seg{display:flex;gap:8px}
+  .seg button{flex:1;font-size:17px;padding:13px;border-radius:12px;border:1px solid #444;background:#222;color:#ddd}
+  .seg button.sel{background:#2e7d32;border-color:#2e7d32;color:#fff}
+  button.big{font-size:22px;padding:18px;border-radius:14px;border:0;background:#2e7d32;color:#fff;width:100%;margin-top:10px}
+  #done{display:none;background:#333}
+  body.on #done{display:block}
+  .s{margin:14px 0;font-size:15px;color:#ccc}
+  .h{color:#888;font-size:13px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -37,77 +43,97 @@ internal static class PlayerPage
 <button id="gear" aria-label="Налаштування">⚙</button>
 <div id="start">
   <h2>📺 Екран і звук з ПК</h2>
-  <label><input type="checkbox" id="showv" checked> Показувати картинку</label>
-  <label>Екран <select id="scr"><option value="0">Екран 1</option></select></label>
-  <label>Якість
-    <select id="q">
-      <option value="1280">Звичайна (720p)</option>
-      <option value="1920">Висока (1080p)</option>
+
+  <div class="row">
+    <div class="lbl">Що показувати на айфоні</div>
+    <select id="show">
+      <option value="0">Екран ноутбука</option>
+      <option value="none">Нічого — тільки звук</option>
     </select>
-  </label>
-  <label>Затримка звуку: <b id="dv">150</b> мс
+  </div>
+
+  <div class="row">
+    <div class="lbl">Звук</div>
+    <div class="seg">
+      <button type="button" id="sp" class="sel">📱 На айфоні</button>
+      <button type="button" id="sl">💻 На ноутбуці</button>
+    </div>
+  </div>
+
+  <div class="row" id="sync">
+    <div class="lbl">Синхронізація звуку з картинкою: <b id="dv">150</b> мс</div>
     <input type="range" id="d" min="0" max="800" step="10" value="150">
-  </label>
-  <label><input type="checkbox" id="allsnd" checked> Весь звук ноутбука → на айфон</label>
-  <label><input type="checkbox" id="direct"> Прямий режим звуку</label>
+  </div>
+
+  <div class="row">
+    <div class="lbl">Якість картинки</div>
+    <select id="q">
+      <option value="1280">Звичайна (плавніше)</option>
+      <option value="1920">Висока (чіткіше)</option>
+    </select>
+  </div>
+
   <button class="big" id="go">Почати</button>
+  <button class="big" id="done">Готово</button>
   <div class="s" id="st"></div>
-  <p class="h">Якщо вимкнути «Весь звук», на айфон іде тільки те, що в Мікшері гучності Windows направлено на «CABLE Input».<br>
-  Якщо звук відстає від картинки — зменш затримку, якщо випереджає або заїкається — збільш.<br>
-  Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран без рядка Safari. Поверни телефон горизонтально.</p>
+  <p class="h">Щоб вікно з'явилося на айфоні — перетягни його мишкою за правий край екрана ноутбука.<br>
+  Якщо звук відстає від картинки — зменш синхронізацію, якщо випереджає або заїкається — збільш.<br>
+  Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.</p>
 </div>
 <audio id="out" playsinline></audio>
 <script>
 const RATE = 48000;
-let ctx, master, dest, ws, vws, playHead = 0, started = false, lastMsg = 0, lastFrame = 0, frames = 0, wakeLock = null;
+let ctx, master, dest, ws, vws, playHead = 0, started = false, lastMsg = 0, lastFrame = 0, frames = 0, sound = 'phone';
 const $ = id => document.getElementById(id);
-const d = $('d'), dv = $('dv'), st = $('st'), out = $('out'), direct = $('direct');
-const scr = $('scr'), q = $('q'), showv = $('showv'), cv = $('v'), g = cv.getContext('2d');
+const d = $('d'), dv = $('dv'), st = $('st'), out = $('out'), show = $('show'), q = $('q');
+const sp = $('sp'), sl = $('sl'), cv = $('v'), g = cv.getContext('2d');
 
 d.value = localStorage.getItem('delay') || 150;
 dv.textContent = d.value;
-direct.checked = localStorage.getItem('direct') === '1';
-showv.checked = localStorage.getItem('showv') !== '0';
 q.value = localStorage.getItem('q') || '1280';
-
 d.oninput = () => { dv.textContent = d.value; localStorage.setItem('delay', d.value); };
-direct.onchange = () => { localStorage.setItem('direct', direct.checked ? '1' : '0'); route(); };
-showv.onchange = () => { localStorage.setItem('showv', showv.checked ? '1' : '0'); if (started) startVideo(); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
-scr.onchange = () => { localStorage.setItem('scr', scr.value); if (started) startVideo(); };
-const allsnd = $('allsnd');
-fetch('/api/state').then(r => r.json()).then(j => { allsnd.checked = j.allSound; }).catch(() => {});
-allsnd.onchange = () => {
-  fetch('/api/allsound?on=' + (allsnd.checked ? 1 : 0)).then(r => r.json())
-    .then(j => { allsnd.checked = j.allSound; }).catch(() => {});
-};
+show.onchange = () => { localStorage.setItem('show', show.value); if (started) startVideo(); };
 $('gear').onclick = () => document.body.classList.toggle('panel');
+$('done').onclick = () => document.body.classList.remove('panel');
 cv.onclick = () => document.body.classList.remove('panel');
+
+function showVideo() { return show.value !== 'none'; }
+
+function setSound(s, push) {
+  sound = s;
+  sp.classList.toggle('sel', s === 'phone');
+  sl.classList.toggle('sel', s === 'laptop');
+  $('sync').style.display = s === 'phone' ? '' : 'none';
+  if (master) master.gain.value = s === 'phone' ? 1 : 0;
+  if (push) fetch('/api/allsound?on=' + (s === 'phone' ? 1 : 0)).catch(() => {});
+}
+sp.onclick = () => setSound('phone', true);
+sl.onclick = () => setSound('laptop', true);
+fetch('/api/state').then(r => r.json()).then(j => setSound(j.allSound ? 'phone' : 'laptop', false)).catch(() => {});
 
 fetch('/screens').then(r => r.json()).then(list => {
   if (!list.length) return;
-  scr.innerHTML = '';
-  list.forEach(s => {
-    const o = document.createElement('option');
-    o.value = s.index;
-    o.textContent = 'Екран ' + (s.index + 1) + ' — ' + s.width + '×' + s.height + (s.primary ? ' (основний)' : '');
-    scr.appendChild(o);
-  });
-  const saved = localStorage.getItem('scr');
-  const def = list.find(s => !s.primary) || list[0];
-  scr.value = (saved !== null && list.some(s => String(s.index) === saved)) ? saved : def.index;
+  show.innerHTML = '';
+  const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; show.appendChild(o); };
+  const others = list.filter(s => !s.primary), prim = list.find(s => s.primary);
+  others.forEach((s, i) => add(s.index, (others.length > 1 ? 'Другий екран ' + (i + 1) : 'Другий екран') + ' (' + s.width + '×' + s.height + ')'));
+  if (prim) add(prim.index, 'Екран ноутбука (копія)');
+  add('none', 'Нічого — тільки звук');
+  const saved = localStorage.getItem('show');
+  show.value = [...show.options].some(o => o.value === saved) ? saved : show.options[0].value;
 }).catch(() => {});
 
 function route() {
   if (!master) return;
   master.disconnect();
-  if (direct.checked) { master.connect(ctx.destination); out.pause(); }
-  else { master.connect(dest); out.play().catch(() => {}); }
+  if (showVideo()) { master.connect(ctx.destination); out.pause(); }   // page is on screen: lowest delay
+  else { master.connect(dest); out.play().catch(() => {}); }           // sound only: keeps playing in background
 }
 
 async function keepAwake() {
   try {
-    if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen');
+    if ('wakeLock' in navigator && document.visibilityState === 'visible') await navigator.wakeLock.request('screen');
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => { if (started && document.visibilityState === 'visible') keepAwake(); });
@@ -120,9 +146,9 @@ $('go').onclick = async () => {
   const AC = window.AudioContext || window.webkitAudioContext;
   try { ctx = new AC({ sampleRate: RATE, latencyHint: 'interactive' }); } catch (e) { ctx = new AC(); }
   master = ctx.createGain();
+  master.gain.value = sound === 'phone' ? 1 : 0;
   dest = ctx.createMediaStreamDestination();
   out.srcObject = dest.stream;
-  route();
   await ctx.resume();
   if ('mediaSession' in navigator) {
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Екран з ПК', artist: 'PhoneSpeaker' }); } catch (e) {}
@@ -143,6 +169,7 @@ function connectAudio() {
 
 function play(ab) {
   lastMsg = Date.now();
+  if (sound !== 'phone') return;
   if (ctx.state !== 'running') ctx.resume();
   const s = new Int16Array(ab), n = s.length >> 1;
   if (!n) return;
@@ -160,13 +187,14 @@ function play(ab) {
 
 function startVideo() {
   if (vws) { vws.onclose = null; try { vws.close(); } catch (e) {} vws = null; }
-  if (!showv.checked) { document.body.classList.remove('on', 'panel'); return; }
+  route();
+  if (!showVideo()) { document.body.classList.remove('on', 'panel'); return; }
   document.body.classList.add('on');
   document.body.classList.remove('panel');
-  const sock = new WebSocket('ws://' + location.host + '/video?screen=' + scr.value + '&w=' + q.value);
+  const sock = new WebSocket('ws://' + location.host + '/video?screen=' + show.value + '&w=' + q.value);
   sock.binaryType = 'arraybuffer';
   sock.onmessage = e => frame(e.data);
-  sock.onclose = () => setTimeout(() => { if (vws === sock && showv.checked) startVideo(); }, 1000);
+  sock.onclose = () => setTimeout(() => { if (vws === sock && showVideo()) startVideo(); }, 1000);
   vws = sock;
 }
 
@@ -191,11 +219,11 @@ async function draw(ab) {
 
 function tick() {
   if (!ctx) return;
-  const buf = Math.max(0, (playHead - ctx.currentTime) * 1000) | 0;
-  const audio = ws && ws.readyState === 1 && Date.now() - lastMsg < 1000;
+  const connected = ws && ws.readyState === 1 && Date.now() - lastMsg < 1500;
   const fps = frames * 2; frames = 0;
-  st.textContent = 'Звук: ' + (audio ? '✅' : '…') + '  ·  Картинка: ' +
-    (showv.checked ? (Date.now() - lastFrame < 1500 ? fps + ' к/с' : '…') : 'вимк.') + '  ·  буфер ' + buf + ' мс';
+  const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: на айфоні ✅' : 'Звук: на ноутбуці');
+  const pic = showVideo() ? (Date.now() - lastFrame < 1500 ? 'Картинка: ' + fps + ' к/с' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
+  st.textContent = snd + '  ·  ' + pic;
 }
 </script>
 </body>
