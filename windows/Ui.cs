@@ -118,18 +118,23 @@ internal static class Theme
 internal sealed class MainForm : Form
 {
     private readonly PictureBox qr;
-    private readonly LinkLabel link;
     private readonly Label state;
+    private readonly Label info;
+    private readonly Label address;
     private readonly TextBox log;
     private readonly NotifyIcon tray;
+    private readonly Button copy;
     private bool trayHintShown;
     private string url = "";
 
     public event Action? UninstallRequested;
 
+    /// Live info line (connected devices, video mode); polled every second.
+    public Func<string>? InfoProvider;
+
     public MainForm()
     {
-        Text = "PhoneSpeaker";
+        Text = "PhoneSpeaker " + Updater.CurrentVersion;
         Icon = AppIcon.Get();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -137,66 +142,71 @@ internal sealed class MainForm : Form
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(460, 700);
-        MinimumSize = new Size(420, 560);
+        ClientSize = new Size(470, 760);
+        MinimumSize = new Size(430, 600);
 
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            Padding = new Padding(16),
-            BackColor = Theme.Back,
-        };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18), BackColor = Theme.Back };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // title
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // state
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 290));  // qr
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // link
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));  // qr
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // address
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // info
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // hint
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // log
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // buttons
 
-        var title = new Label
+        var titleRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6), WrapContents = false };
+        titleRow.Controls.Add(new Label
         {
-            Text = "📺 Екран і звук на айфон",
-            Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+            Text = "PhoneSpeaker",
+            Font = new Font("Segoe UI", 16F, FontStyle.Bold),
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 6),
-        };
-        state = new Label
+            Margin = new Padding(0),
+        });
+        titleRow.Controls.Add(new Label
         {
-            Text = "Запускаю…",
+            Text = Updater.CurrentVersion,
+            ForeColor = Theme.Dim,
             AutoSize = true,
-            MaximumSize = new Size(420, 0),
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 0, 0, 8),
-        };
-        qr = new PictureBox
+            Margin = new Padding(6, 12, 0, 0),
+        });
+
+        state = new Label { Text = "Запускаю…", AutoSize = true, MaximumSize = new Size(430, 0), Margin = new Padding(0, 0, 0, 8) };
+        qr = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Back };
+        qr.Paint += (_, e) =>
         {
-            Dock = DockStyle.Fill,
-            SizeMode = PictureBoxSizeMode.Zoom,
-            BackColor = Theme.Back,
+            if (qr.Image != null) return;
+            using var pen = new Pen(Theme.Panel, 2) { DashStyle = DashStyle.Dash };
+            int side = Math.Min(qr.Width, qr.Height) - 20;
+            var r = new Rectangle((qr.Width - side) / 2, (qr.Height - side) / 2, side, side);
+            e.Graphics.DrawRectangle(pen, r);
+            TextRenderer.DrawText(e.Graphics, "Готую QR-код…", Font, r, Theme.Dim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         };
-        link = new LinkLabel
+        address = new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(420, 0),
-            LinkColor = Color.SkyBlue,
-            ActiveLinkColor = Color.White,
+            MaximumSize = new Size(430, 0),
+            ForeColor = Theme.Dim,
+            Font = new Font("Segoe UI", 8.5F),
             Margin = new Padding(0, 6, 0, 0),
         };
-        link.LinkClicked += (_, _) =>
+        info = new Label
         {
-            if (url.Length == 0) return;
-            try { Clipboard.SetText(url); Log.Write("Посилання скопійовано."); } catch { /* ignore */ }
+            AutoSize = true,
+            MaximumSize = new Size(430, 0),
+            ForeColor = Color.FromArgb(129, 199, 132),
+            Margin = new Padding(0, 6, 0, 0),
         };
         var hint = new Label
         {
-            Text = "Наведи камеру айфона на QR-код (айфон і ноутбук — в одній Wi‑Fi мережі).\n" +
-                   "Перетягни вікно мишкою за правий край екрана — і воно з'явиться на айфоні.",
+            Text = "1. Наведи камеру телефона на QR-код (телефон і ноутбук — в одній Wi‑Fi мережі).\n" +
+                   "2. Перетягни вікно мишкою за правий край екрана — воно з'явиться на телефоні разом зі звуком.\n" +
+                   "Посилання працює і на інших пристроях: Android, iPad, інший комп'ютер.",
             AutoSize = true,
-            MaximumSize = new Size(420, 0),
+            MaximumSize = new Size(430, 0),
             ForeColor = Theme.Dim,
-            Margin = new Padding(0, 8, 0, 8),
+            Margin = new Padding(0, 10, 0, 10),
         };
         log = new TextBox
         {
@@ -210,38 +220,63 @@ internal sealed class MainForm : Form
             Font = new Font("Segoe UI", 9F),
         };
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
+        copy = Theme.MakeButton("📋 Скопіювати посилання");
+        copy.Enabled = false;
+        copy.Click += (_, _) =>
+        {
+            if (url.Length == 0) return;
+            try { Clipboard.SetText(url); copy.Text = "✔ Скопійовано"; } catch { /* ignore */ }
+        };
         var hide = Theme.MakeButton("Сховати в трей", primary: true);
         hide.Click += (_, _) => HideToTray();
-        var remove = Theme.MakeButton("Видалити з ПК…");
-        remove.Click += (_, _) => UninstallRequested?.Invoke();
         var quit = Theme.MakeButton("Вийти");
         quit.Click += (_, _) => Close();
-        buttons.Controls.AddRange(new Control[] { hide, remove, quit });
+        var remove = Theme.MakeButton("Видалити з ПК…");
+        remove.ForeColor = Color.FromArgb(239, 154, 154);
+        remove.Click += (_, _) => UninstallRequested?.Invoke();
+        buttons.Controls.AddRange(new Control[] { hide, copy, quit, remove });
 
-        layout.Controls.Add(title, 0, 0);
+        layout.Controls.Add(titleRow, 0, 0);
         layout.Controls.Add(state, 0, 1);
         layout.Controls.Add(qr, 0, 2);
-        layout.Controls.Add(link, 0, 3);
-        layout.Controls.Add(hint, 0, 4);
-        layout.Controls.Add(log, 0, 5);
-        layout.Controls.Add(buttons, 0, 6);
+        layout.Controls.Add(address, 0, 3);
+        layout.Controls.Add(info, 0, 4);
+        layout.Controls.Add(hint, 0, 5);
+        layout.Controls.Add(log, 0, 6);
+        layout.Controls.Add(buttons, 0, 7);
         Controls.Add(layout);
+
+        var tip = new ToolTip();
+        tip.SetToolTip(quit, "Закрити PhoneSpeaker: вікна й звук повернуться на ноутбук");
+        tip.SetToolTip(remove, "Видалити драйвери й налаштування, які встановив PhoneSpeaker");
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Показати PhoneSpeaker", null, (_, _) => ShowFromTray());
+        menu.Items.Add("Скопіювати посилання", null, (_, _) => { if (url.Length > 0) try { Clipboard.SetText(url); } catch { } });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Вийти", null, (_, _) => Close());
         tray = new NotifyIcon { Icon = AppIcon.Get(), Text = "PhoneSpeaker", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => ShowFromTray();
 
+        var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += (_, _) =>
+        {
+            var text = InfoProvider?.Invoke() ?? "";
+            if (info.Text != text) info.Text = text;
+            if (copy.Text != "📋 Скопіювати посилання" && DateTime.Now.Second % 3 == 0) copy.Text = "📋 Скопіювати посилання";
+        };
+        timer.Start();
+
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) HideToTray(); };
         FormClosing += (_, _) =>
         {
+            timer.Stop();
             tray.Visible = false;
             ExitHooks.RunAll();
         };
 
-        Log.Asker = q => (bool)Invoke(() =>
+        Log.Asker = q => Invoke(() =>
             MessageBox.Show(this, q, "PhoneSpeaker", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
     }
 
@@ -269,15 +304,22 @@ internal sealed class MainForm : Form
         else a();
     }
 
-    public void SetState(string text) => Ui(() => state.Text = text);
+    public void SetState(string text) => Ui(() =>
+    {
+        state.Text = text;
+        state.ForeColor = text.StartsWith("❌") ? Color.FromArgb(239, 154, 154)
+                        : text.StartsWith("✅") ? Color.FromArgb(165, 214, 167)
+                        : Theme.Text;
+    });
 
     public void CloseFromAnyThread() => Ui(Close);
 
-    public void SetQr(string address, Image image) => Ui(() =>
+    public void SetQr(string link, Image image) => Ui(() =>
     {
-        url = address;
+        url = link;
         qr.Image = image;
-        link.Text = address + "   (клік — скопіювати)";
+        address.Text = link;
+        copy.Enabled = true;
         tray.Text = "PhoneSpeaker — працює";
     });
 

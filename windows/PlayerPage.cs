@@ -27,14 +27,23 @@ internal static class PlayerPage
   #appsnd{top:calc(max(12px,env(safe-area-inset-top)) + 54px);font-size:18px}
   body.on #gear{display:block}
   body.on.hasapp #appsnd{display:block}
-  #appname{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 104px);
+  #fs{top:calc(max(12px,env(safe-area-inset-top)) + 108px)}
+  body.on.canfs #fs{display:block}
+  body.panel #appsnd, body.panel #fs, body.panel #appname{display:none !important}
+  body.on.panel #start{padding-top:76px}
+  #appname{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 162px);
     z-index:3;display:none;background:rgba(0,0,0,.6);color:#ddd;font-size:13px;padding:4px 8px;border-radius:8px;max-width:60vw;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   body.on.hasapp.showname #appname{display:block}
   h2{margin:8px 0 18px}
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
-  select,input[type=range]{width:100%;font-size:17px}
+  select{width:100%;font-size:17px;padding:12px 40px 12px 14px;border-radius:12px;border:1px solid #444;background:#1e1e1e;color:#eee;
+    -webkit-appearance:none;appearance:none;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23aaa' stroke-width='2' fill='none'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 14px center}
+  input[type=range]{width:100%;accent-color:#2e7d32}
+  input[type=checkbox]{accent-color:#2e7d32;width:20px;height:20px;flex:none}
   .chk{font-size:16px;display:flex;align-items:center;gap:8px}
   .seg{display:flex;gap:8px}
   .seg button{flex:1;font-size:17px;padding:13px;border-radius:12px;border:1px solid #444;background:#222;color:#ddd}
@@ -57,12 +66,13 @@ internal static class PlayerPage
 <div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
 <button id="gear" class="fab" aria-label="Налаштування">⚙</button>
 <button id="appsnd" class="fab" aria-label="Звук цього вікна">🔊📱</button>
+<button id="fs" class="fab" aria-label="Повний екран">⛶</button>
 <div id="appname"></div>
 <div id="start">
   <h2>📺 Екран і звук з ПК</h2>
 
   <div class="row">
-    <div class="lbl">Що показувати на айфоні</div>
+    <div class="lbl">Що показувати тут</div>
     <select id="show">
       <option value="0">Екран ноутбука</option>
       <option value="none">Нічого — тільки звук</option>
@@ -72,7 +82,7 @@ internal static class PlayerPage
   <div class="row">
     <div class="lbl">Звук</div>
     <div class="seg">
-      <button type="button" id="sp" class="sel">📱 На айфоні</button>
+      <button type="button" id="sp" class="sel">📱 Тут</button>
       <button type="button" id="sl">💻 На ноутбуці</button>
     </div>
     <div id="shint"></div>
@@ -98,9 +108,9 @@ internal static class PlayerPage
   <button class="big" id="go">Почати</button>
   <button class="big" id="done">Готово</button>
   <div class="s" id="st"></div>
-  <p class="h">Щоб вікно з'явилося на айфоні — перетягни його мишкою за правий край екрана ноутбука.<br>
+  <p class="h">Щоб вікно з'явилося тут — перетягни його мишкою за правий край екрана ноутбука.<br>
   Звук і картинка вирівнюються автоматично; повзунок — якщо хочеш підправити вручну.<br>
-  Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.</p>
+  <span id="tip"></span></p>
 </div>
 <audio id="out" playsinline></audio>
 <video id="nosleep" playsinline muted loop
@@ -132,12 +142,28 @@ $('done').onclick = () => document.body.classList.remove('panel');
 
 function showVideo() { return show.value !== 'none'; }
 
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+if (canFs && !/iPhone|iPod/.test(navigator.userAgent)) document.body.classList.add('canfs');
+$('tip').textContent = isIOS
+  ? 'Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.'
+  : 'Порада: кнопка ⛶ вмикає повний екран.';
+$('fs').onclick = () => {
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  } else {
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) { const r = req.call(el); if (r && r.catch) r.catch(() => {}); }
+  }
+};
+
 // ---------- sound mode ----------
 function updateHint() {
   const h = $('shint');
   if (sound !== 'phone') h.textContent = 'Весь звук грає на ноутбуці.';
-  else if (show.value === 'none' || show.value === '0') h.textContent = 'На айфон іде весь звук ноутбука.';
-  else h.textContent = 'На айфоні звучать програми, чиї вікна ти переніс на другий екран. Решта — на ноутбуці.';
+  else if (show.value === 'none' || show.value === '0') h.textContent = 'Сюди йде весь звук ноутбука.';
+  else h.textContent = 'Тут звучать програми, чиї вікна ти переніс на другий екран. Решта — на ноутбуці.';
 }
 function sendMode() {
   updateHint();
@@ -175,7 +201,7 @@ function showApp(j, announce) {
   document.body.classList.toggle('hasapp', has);
   if (!has) return;
   $('appsnd').textContent = j.onPhone ? '🔊📱' : '🔊💻';
-  $('appname').textContent = j.app + (j.onPhone ? ' — звук на айфоні' : ' — звук на ноутбуці');
+  $('appname').textContent = j.app + (j.onPhone ? ' — звук тут' : ' — звук на ноутбуці');
   if (announce) {
     document.body.classList.add('showname');
     clearTimeout(nameTimer);
@@ -380,8 +406,10 @@ function sendInput(t, p, delta) {
   if (!q2) return;
   fetch(withKey('/api/input?t=' + t + '&x=' + q2.nx.toFixed(4) + '&y=' + q2.ny.toFixed(4) + '&d=' + (delta || 0) + '&s=' + show.value)).catch(() => {});
 }
+let lastTouch = 0;
 cv.addEventListener('touchstart', e => {
   e.preventDefault();
+  lastTouch = Date.now();
   if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); tStart = null; return; }
   if (e.touches.length !== 1) { tStart = null; return; }
   const t = e.touches[0];
@@ -407,10 +435,28 @@ cv.addEventListener('touchend', e => {
   if (tStart && !tMoved) sendInput('click', tStart);
   tStart = null;
 }, { passive: false });
-cv.addEventListener('click', e => {   // mouse / non-touch devices
+// mouse (computers, tablets with a mouse)
+cv.addEventListener('click', e => {
   if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); return; }
-  if (!('ontouchstart' in window)) sendInput('click', { x: e.clientX, y: e.clientY });
+  if (Date.now() - lastTouch < 800) return;
+  sendInput('click', { x: e.clientX, y: e.clientY });
 });
+cv.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (Date.now() - lastTouch < 800) return;
+  sendInput('rclick', { x: e.clientX, y: e.clientY });
+});
+let wheelAcc = 0, wheelTimer = null, wheelAt = null;
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  wheelAcc += -e.deltaY * (e.deltaMode === 1 ? 40 : 1);
+  wheelAt = { x: e.clientX, y: e.clientY };
+  if (!wheelTimer) wheelTimer = setTimeout(() => {
+    const dd = Math.round(Math.max(-1200, Math.min(1200, wheelAcc)));
+    wheelAcc = 0; wheelTimer = null;
+    if (dd) sendInput('wheel', wheelAt, dd);
+  }, 60);
+}, { passive: false });
 
 // ---------- status, auto-sync, "stopped" overlay ----------
 function tick() {
@@ -427,7 +473,7 @@ function tick() {
   }
   $('auto').textContent = Math.round(autoDelay) + ' мс';
 
-  const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: на айфоні ✅' : 'Звук: на ноутбуці');
+  const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: тут ✅' : 'Звук: на ноутбуці');
   const pic = showVideo() ? (live ? 'Картинка: ' + fps + ' к/с (' + (codec === 'h264' ? 'H.264' : 'JPEG') + ')' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
   st.textContent = snd + '  ·  ' + pic;
   document.body.classList.toggle('stopped', showVideo() && !live && lastFrame > 0);

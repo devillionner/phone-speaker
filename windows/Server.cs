@@ -13,6 +13,11 @@ namespace PhoneSpeaker;
 /// Minimal HTTP + WebSocket server: serves the player page and streams audio to it.
 internal static class WebServer
 {
+    private static int viewers;
+
+    /// Number of devices currently connected (audio connections).
+    public static int Viewers => Volatile.Read(ref viewers);
+
     public static void Start(int port)
     {
         var listener = new TcpListener(IPAddress.Any, port);
@@ -100,13 +105,14 @@ internal static class WebServer
                     sink = new QueuedSink(chunk => WriteFrame(stream, chunk), codec == "h264" ? 8 : 2);
                     var videoSink = sink;
                     new Thread(() => VideoStreamer.Run(videoSink, screen, width, codec)) { IsBackground = true }.Start();
-                    Program.Status($"Айфон дивиться екран {screen + 1} ✅");
+                    Program.Status($"Пристрій ({remote}) дивиться екран {screen + 1} ({codec.ToUpperInvariant()}) ✅");
                 }
                 else
                 {
                     sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
                     AudioHub.Add(sink);
-                    Program.Status($"Айфон ({remote}) підключився ✅");
+                    Interlocked.Increment(ref viewers);
+                    Program.Status($"Пристрій ({remote}) підключився ✅");
                 }
 
                 // Read (and ignore) anything from the browser until it closes.
@@ -123,7 +129,11 @@ internal static class WebServer
                 catch { /* ignore */ }
                 sink.Kill();
                 client.Dispose();
-                if (path == "/ws") Program.Status("Браузер на айфоні відключився.");
+                if (path == "/ws")
+                {
+                    Interlocked.Decrement(ref viewers);
+                    Program.Status($"Пристрій ({remote}) відключився.");
+                }
                 return;
             }
 
