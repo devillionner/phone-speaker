@@ -9,9 +9,9 @@ internal static class RemoteInput
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, int data, IntPtr extra);
 
-    private const uint LeftDown = 0x0002, LeftUp = 0x0004, RightDown = 0x0008, RightUp = 0x0010, Wheel = 0x0800;
+    private const uint LeftDown = 0x0002, LeftUp = 0x0004, RightDown = 0x0008, RightUp = 0x0010, Wheel = 0x0800, HWheel = 0x01000;
 
-    /// t = click | dclick | rclick | wheel | move; x, y = 0..1 on the picture; d = wheel delta; s = screen index.
+    /// t = click | dclick | rclick | wheel | hwheel | move; x, y = 0..1 on the picture; d = wheel delta; s = screen index.
     public static void Handle(Dictionary<string, string> q)
     {
         var monitors = Monitors.GetAll();
@@ -42,8 +42,9 @@ internal static class RemoteInput
                 mouse_event(RightUp, 0, 0, 0, IntPtr.Zero);
                 break;
             case "wheel":
+            case "hwheel":
                 int d = (int)Math.Clamp(Num(q, "d"), -2400, 2400);
-                if (d != 0) mouse_event(Wheel, 0, 0, d, IntPtr.Zero);
+                if (d != 0) mouse_event(type == "wheel" ? Wheel : HWheel, 0, 0, d, IntPtr.Zero);
                 break;
         }
     }

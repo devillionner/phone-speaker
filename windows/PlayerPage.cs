@@ -45,6 +45,20 @@ internal static class PlayerPage
     text-align:center;line-height:1.35}
   body.on.showname #appname{display:block}
   body.panel #handle, body.panel #menu, body.panel #appname{display:none !important}
+  #gest{position:fixed;inset:0;z-index:4;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.72);
+    padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left))}
+  body.gest #gest{display:flex}
+  #gest .card{background:#1c1c1c;border:1px solid #3a3a3a;border-radius:18px;padding:18px 20px;max-width:560px;width:100%;
+    max-height:100%;overflow:auto;box-sizing:border-box}
+  #gest h3{margin:0 0 12px;font-size:19px;font-weight:600}
+  #gest .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
+  #gest .it{display:flex;align-items:center;gap:12px;font-size:15px;line-height:1.3}
+  #gest .ic{flex:none;width:46px;height:46px;border-radius:12px;background:#2a2a2a;display:flex;align-items:center;justify-content:center;font-size:22px}
+  #gest .it b{display:block;font-size:15px}
+  #gest .it span{color:#aaa;font-size:13px}
+  #gest button{margin-top:14px;width:100%;font-size:17px;padding:12px;border-radius:12px;border:0;background:#2e7d32;color:#fff}
+  .inst{background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.5;color:#ccc}
+  .inst b{color:#eee}
   h2{margin:8px 0 18px}
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
@@ -96,8 +110,23 @@ internal static class PlayerPage
   <button type="button" id="mGear">⚙&nbsp; Налаштування</button>
   <button type="button" id="mApp">🔊📱&nbsp; Звук вікна</button>
   <button type="button" id="mFs">⛶&nbsp; Повний екран</button>
+  <button type="button" id="mGest" style="display:flex">✋&nbsp; Жести</button>
 </div>
 <div id="appname"></div>
+<div id="gest">
+  <div class="card">
+    <h3>Як керувати ноутбуком з цього екрана</h3>
+    <div class="g">
+      <div class="it"><div class="ic">👆</div><div><b>Тап</b><span>клік лівою кнопкою</span></div></div>
+      <div class="it"><div class="ic" style="font-size:15px;letter-spacing:-3px;white-space:nowrap">👆👆</div><div><b>Подвійний тап</b><span>подвійний клік (відкрити)</span></div></div>
+      <div class="it"><div class="ic">✋</div><div><b>Утримання ~0,6 с</b><span>правий клік (меню)</span></div></div>
+      <div class="it"><div class="ic">↕️</div><div><b>Свайп пальцем</b><span>прокрутка вгору-вниз і вбік</span></div></div>
+      <div class="it"><div class="ic">✌️</div><div><b>Тап двома пальцями</b><span>меню PhoneSpeaker</span></div></div>
+      <div class="it"><div class="ic">▕</div><div><b>Смужка зліва</b><span>теж відкриває меню</span></div></div>
+    </div>
+    <button type="button" id="gestOk">Зрозуміло</button>
+  </div>
+</div>
 <div id="start">
   <h2 class="full">📺 Екран і звук з ПК</h2>
 
@@ -137,6 +166,11 @@ internal static class PlayerPage
 
   <div class="row full">
     <label class="chk"><input type="checkbox" id="touch" checked> Керування дотиком (тап — клік, утримання — правий клік, свайп — прокрутка)</label>
+  </div>
+
+  <div class="row full">
+    <div class="lbl">Відкривати як застосунок, з іконки</div>
+    <div class="inst" id="inst"></div>
   </div>
 
   <button class="big full" id="go">Почати</button>
@@ -200,6 +234,17 @@ if (canFs && !/iPhone|iPod/.test(navigator.userAgent)) document.body.classList.a
 $('tip').textContent = isIOS
   ? 'Порада: «Поділитися» → «На початковий екран» — з іконки сторінка відкривається на весь екран, без панелей Safari. Поверни телефон горизонтально.'
   : 'Порада: смужка зліва відкриває меню, там є повний екран.';
+const isAndroid = /Android/i.test(navigator.userAgent);
+$('inst').innerHTML = isIOS
+  ? '<b>iPhone / iPad:</b> «Поділитися» (квадрат зі стрілкою) → «На початковий екран» → увімкни «Відкрити як вебзастосунок» → «Додати». З іконки сторінка відкривається на весь екран, без панелей Safari.'
+  : isAndroid
+  ? '<b>Android (Chrome):</b> меню ⋮ → «Додати на головний екран» → «Додати». Іконка відкриває цю сторінку, а «Почати» вмикає повний екран без панелей браузера.'
+  : '<b>iPhone / iPad:</b> «Поділитися» → «На початковий екран». <b>Android:</b> меню ⋮ → «Додати на головний екран». <b>Комп’ютер:</b> пункт ⛶ у меню — повний екран.';
+
+function showGestures() { closeMenu(); document.body.classList.add('gest'); }
+$('gestOk').onclick = () => { document.body.classList.remove('gest'); try { localStorage.setItem('gestSeen', '1'); } catch (e) {} };
+$('mGest').onclick = showGestures;
+
 $('mFs').onclick = () => {
   closeMenu();
   const el = document.documentElement;
@@ -292,6 +337,11 @@ function route() {
 $('go').onclick = async () => {
   if (started) return;
   started = true;
+  // Android & other non-iOS phones: full screen right away (must happen in the tap itself)
+  if (!isIOS && canFs && 'ontouchstart' in window && showVideo()) {
+    const el = document.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) { try { const r = req.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+  }
   $('go').style.display = 'none';
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -328,6 +378,9 @@ $('go').onclick = async () => {
   setTimeout(fitScreen, 600);
   setInterval(tick, 500);
   setInterval(pollApp, 1000);
+  let seen = null;
+  try { seen = localStorage.getItem('gestSeen'); } catch (e) {}
+  if (!seen && touch.checked && 'ontouchstart' in window && showVideo()) setTimeout(showGestures, 1500);
 };
 
 // ---------- audio: [8 bytes capture time][PCM 48 kHz stereo s16le] ----------
@@ -483,7 +536,7 @@ function h264(data, key, ts) {
 }
 
 // ---------- touch → mouse on the laptop ----------
-let tStart = null, tMoved = false, lastY = 0, lpTimer = null;
+let tStart = null, tMoved = false, lastY = 0, lastX = 0, swipeAxis = null, lpTimer = null, lastTapTime = 0, lastTapPos = null;
 function toPicture(x, y) {
   const r = cv.getBoundingClientRect(), cw = cv.width, ch = cv.height;
   if (!cw || !ch) return null;
@@ -508,24 +561,46 @@ cv.addEventListener('touchstart', e => {
   const t = e.touches[0];
   tStart = { x: t.clientX, y: t.clientY };
   tMoved = false;
+  swipeAxis = null;
   lastY = t.clientY;
+  lastX = t.clientX;
   clearTimeout(lpTimer);
-  lpTimer = setTimeout(() => { if (tStart && !tMoved) { sendInput('rclick', tStart); tStart = null; } }, 600);
+  lpTimer = setTimeout(() => { if (tStart && !tMoved) { sendInput('rclick', tStart); tStart = null; lastTapTime = 0; } }, 600);
 }, { passive: false });
 cv.addEventListener('touchmove', e => {
   e.preventDefault();
   if (!tStart) return;
   const t = e.touches[0];
-  if (!tMoved && (Math.abs(t.clientX - tStart.x) > 12 || Math.abs(t.clientY - tStart.y) > 12)) { tMoved = true; clearTimeout(lpTimer); }
-  if (tMoved) {
+  const dxAll = t.clientX - tStart.x, dyAll = t.clientY - tStart.y;
+  if (!tMoved && (Math.abs(dxAll) > 12 || Math.abs(dyAll) > 12)) {
+    tMoved = true;
+    clearTimeout(lpTimer);
+    swipeAxis = Math.abs(dyAll) >= Math.abs(dxAll) ? 'y' : 'x';
+  }
+  if (!tMoved) return;
+  if (swipeAxis === 'y') {
     const dy = t.clientY - lastY;
-    if (Math.abs(dy) >= 10) { sendInput('wheel', tStart, Math.round(dy * 4)); lastY = t.clientY; }
+    if (Math.abs(dy) >= 8) { sendInput('wheel', tStart, Math.round(dy * 4)); lastY = t.clientY; }
+  } else {
+    const dx = t.clientX - lastX;
+    if (Math.abs(dx) >= 8) { sendInput('hwheel', tStart, Math.round(-dx * 4)); lastX = t.clientX; }
   }
 }, { passive: false });
 cv.addEventListener('touchend', e => {
   e.preventDefault();
   clearTimeout(lpTimer);
-  if (tStart && !tMoved) sendInput('click', tStart);
+  if (tStart && !tMoved) {
+    const now = Date.now();
+    const near = lastTapPos && Math.hypot(tStart.x - lastTapPos.x, tStart.y - lastTapPos.y) < 40;
+    if (now - lastTapTime < 400 && near) {
+      sendInput('click', lastTapPos);   // second click on exactly the same spot → Windows sees a double-click
+      lastTapTime = 0;
+    } else {
+      sendInput('click', tStart);
+      lastTapTime = now;
+      lastTapPos = tStart;
+    }
+  }
   tStart = null;
 }, { passive: false });
 // mouse (computers, tablets with a mouse)
