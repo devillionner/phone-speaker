@@ -18,8 +18,13 @@ internal static class VirtualScreen
 
             // Give Windows a moment to add the monitor.
             for (int i = 0; i < 30 && Monitors.GetAll().Count <= before; i++) Thread.Sleep(200);
+            bool onRight = false;
+            for (int i = 0; i < 5 && !(onRight = DisplayLayout.PlaceVirtualOnRight()); i++) Thread.Sleep(500);
             Console.WriteLine("Віртуальний екран увімкнено. Він вимкнеться, коли закриєш це вікно,");
-            Console.WriteLine("і всі вікна з нього повернуться на екран ноутбука.\n");
+            Console.WriteLine("і всі вікна з нього повернуться на екран ноутбука.");
+            Console.WriteLine(onRight
+                ? "Він стоїть ПРАВОРУЧ від екрана ноутбука — просто перетягни вікно мишкою за правий край.\n"
+                : "Щоб перенести вікно на віртуальний екран — Win + Shift + →.\n");
 
             ExitHooks.Add(() => Setup.Run("pnputil.exe", $"/disable-device \"{instanceId}\"", 4000));
         }
