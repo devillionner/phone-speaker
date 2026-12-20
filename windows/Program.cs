@@ -49,12 +49,12 @@ internal static class Program
             return;
         }
 
-        AudioRouting.Init();
         VirtualScreen.EnableForSession();
+        AudioRouting.Init();
         Capture.Start(device);
         WebServer.Start(WebPort);
         PrintWebAddress();
-        Console.WriteLine("Поки це вікно відкрите, звук ноутбука йде на айфон (можна змінити кнопкою ⚙ на айфоні).");
+        Console.WriteLine("Звук вікон, які ти перетягнеш на другий екран, гратиме на айфоні (змінити — ⚙ на айфоні).");
         Console.WriteLine("Закриєш вікно — звук і всі вікна повернуться на ноутбук.\n");
 
         // Native iOS app over the USB cable (works only if the app is installed).
@@ -391,11 +391,12 @@ internal static class WebServer
                 status = "200 OK";
                 type = "text/html; charset=utf-8";
             }
-            else if (path == "/api/state" || path == "/api/allsound")
+            else if (path == "/api/state" || path == "/api/mode")
             {
-                if (path == "/api/allsound" && query.TryGetValue("on", out var onv))
-                    AudioRouting.Set(onv == "1");
-                body = Encoding.UTF8.GetBytes("{\"allSound\":" + (AudioRouting.AllSound ? "true" : "false") + "}");
+                if (path == "/api/mode")
+                    SoundMode.Apply(query.TryGetValue("sound", out var sv) ? sv : SoundMode.Sound,
+                                    query.TryGetValue("show", out var shv) ? shv : "auto");
+                body = Encoding.UTF8.GetBytes("{\"sound\":\"" + SoundMode.Sound + "\"}");
                 status = "200 OK";
                 type = "application/json";
             }

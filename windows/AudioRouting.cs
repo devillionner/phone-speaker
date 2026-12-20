@@ -17,12 +17,12 @@ internal static class AudioRouting
 
     public static void Init()
     {
-        bool wanted = Settings.Get("allsound", "1") == "1";
-        Set(wanted, save: false);
-        ExitHooks.Add(() => { if (AllSound) RestoreSpeakers(); });
+        ExitHooks.Add(() => { try { RestoreSpeakers(); } catch { } });
+        SoundMode.Apply(SoundMode.Sound, "auto");
     }
 
-    public static void Set(bool on, bool save = true)
+    /// on = Windows' default output is VB-CABLE (all sound → iPhone); off = normal speakers.
+    public static void Set(bool on)
     {
         lock (gate)
         {
@@ -36,11 +36,20 @@ internal static class AudioRouting
             {
                 Program.Status("Не вдалося перемкнути звук: " + ex.Message);
             }
-            if (save) Settings.Set("allsound", on ? "1" : "0");
         }
-        Program.Status(on
-            ? "Режим: весь звук ноутбука йде на айфон."
-            : "Режим: на айфон йде тільки те, що ти сам направив на «CABLE Input».");
+    }
+
+    public static string? CableRenderId()
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            return FindRender(en, isCable: true)?.ID;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void RouteToCable()
@@ -53,6 +62,7 @@ internal static class AudioRouting
             return;
         }
         var current = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        if (current.ID == cable.ID) return;
         if (!IsCable(current)) Settings.Set("speakers", current.ID);
         SetDefault(cable.ID);
         using var check = new MMDeviceEnumerator();

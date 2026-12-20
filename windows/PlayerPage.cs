@@ -36,10 +36,17 @@ internal static class PlayerPage
   body.on #done{display:block}
   .s{margin:14px 0;font-size:15px;color:#ccc}
   .h{color:#888;font-size:13px;line-height:1.45}
+  #paused{position:fixed;inset:0;z-index:1;display:none;align-items:center;justify-content:center;flex-direction:column;
+    background:rgba(0,0,0,.62);text-align:center;padding:24px;box-sizing:border-box}
+  body.on.stopped #paused{display:flex}
+  #paused .t{font-size:26px;font-weight:600}
+  #paused .sub{margin-top:10px;font-size:15px;color:#bbb}
+  #shint{margin-top:8px;font-size:13px;color:#888}
 </style>
 </head>
 <body>
 <canvas id="v"></canvas>
+<div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
 <button id="gear" aria-label="Налаштування">⚙</button>
 <div id="start">
   <h2>📺 Екран і звук з ПК</h2>
@@ -58,6 +65,7 @@ internal static class PlayerPage
       <button type="button" id="sp" class="sel">📱 На айфоні</button>
       <button type="button" id="sl">💻 На ноутбуці</button>
     </div>
+    <div id="shint"></div>
   </div>
 
   <div class="row" id="sync">
@@ -93,24 +101,35 @@ dv.textContent = d.value;
 q.value = localStorage.getItem('q') || '1280';
 d.oninput = () => { dv.textContent = d.value; localStorage.setItem('delay', d.value); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
-show.onchange = () => { localStorage.setItem('show', show.value); if (started) startVideo(); };
+show.onchange = () => { localStorage.setItem('show', show.value); sendMode(); if (started) startVideo(); };
 $('gear').onclick = () => document.body.classList.toggle('panel');
 $('done').onclick = () => document.body.classList.remove('panel');
 cv.onclick = () => document.body.classList.remove('panel');
 
 function showVideo() { return show.value !== 'none'; }
 
+function updateHint() {
+  const h = $('shint');
+  if (sound !== 'phone') h.textContent = 'Весь звук грає на ноутбуці.';
+  else if (show.value === 'none' || show.value === '0')
+    h.textContent = 'На айфон іде весь звук ноутбука.';
+  else h.textContent = 'На айфоні звучать програми, чиї вікна ти переніс на другий екран. Решта — на ноутбуці.';
+}
+function sendMode() {
+  updateHint();
+  fetch('/api/mode?sound=' + sound + '&show=' + encodeURIComponent(show.value)).catch(() => {});
+}
 function setSound(s, push) {
   sound = s;
   sp.classList.toggle('sel', s === 'phone');
   sl.classList.toggle('sel', s === 'laptop');
   $('sync').style.display = s === 'phone' ? '' : 'none';
   if (master) master.gain.value = s === 'phone' ? 1 : 0;
-  if (push) fetch('/api/allsound?on=' + (s === 'phone' ? 1 : 0)).catch(() => {});
+  if (push) sendMode(); else updateHint();
 }
 sp.onclick = () => setSound('phone', true);
 sl.onclick = () => setSound('laptop', true);
-fetch('/api/state').then(r => r.json()).then(j => setSound(j.allSound ? 'phone' : 'laptop', false)).catch(() => {});
+fetch('/api/state').then(r => r.json()).then(j => setSound(j.sound === 'laptop' ? 'laptop' : 'phone', false)).catch(() => {});
 
 fetch('/screens').then(r => r.json()).then(list => {
   if (!list.length) return;
@@ -122,6 +141,7 @@ fetch('/screens').then(r => r.json()).then(list => {
   add('none', 'Нічого — тільки звук');
   const saved = localStorage.getItem('show');
   show.value = [...show.options].some(o => o.value === saved) ? saved : show.options[0].value;
+  updateHint();
 }).catch(() => {});
 
 function route() {
@@ -154,6 +174,7 @@ $('go').onclick = async () => {
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Екран з ПК', artist: 'PhoneSpeaker' }); } catch (e) {}
   }
   keepAwake();
+  sendMode();
   connectAudio();
   startVideo();
   setInterval(tick, 500);
@@ -162,6 +183,7 @@ $('go').onclick = async () => {
 function connectAudio() {
   ws = new WebSocket('ws://' + location.host + '/ws');
   ws.binaryType = 'arraybuffer';
+  ws.onopen = () => sendMode();
   ws.onmessage = e => play(e.data);
   ws.onclose = () => setTimeout(connectAudio, 1000);
   ws.onerror = () => { try { ws.close(); } catch (e) {} };
@@ -224,6 +246,8 @@ function tick() {
   const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: на айфоні ✅' : 'Звук: на ноутбуці');
   const pic = showVideo() ? (Date.now() - lastFrame < 1500 ? 'Картинка: ' + fps + ' к/с' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
   st.textContent = snd + '  ·  ' + pic;
+  const live = Date.now() - lastFrame < 2000 && vws && vws.readyState === 1;
+  document.body.classList.toggle('stopped', showVideo() && !live && lastFrame > 0);
 }
 </script>
 </body>
