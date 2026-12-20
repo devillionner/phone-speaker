@@ -156,9 +156,20 @@ for ($i = 0; $i -lt $o.Count; $i++) {
 
     public static MMDevice? FindCapture(string name)
     {
-        using var en = new MMDeviceEnumerator();
-        return en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
-                 .FirstOrDefault(d => d.FriendlyName.Contains(name, StringComparison.OrdinalIgnoreCase));
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var en = new MMDeviceEnumerator();
+                return en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+                         .FirstOrDefault(d => AudioNames.Of(d).Contains(name, StringComparison.OrdinalIgnoreCase));
+            }
+            catch
+            {
+                Thread.Sleep(300); // audio devices are being reconfigured — try again
+            }
+        }
+        return null;
     }
 
     /// Returns false if VB-CABLE is still missing (e.g. a reboot is needed).

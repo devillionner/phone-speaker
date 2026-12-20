@@ -74,8 +74,8 @@ internal static class AudioRouting
         using var check = new MMDeviceEnumerator();
         var now = check.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         Program.Status(now.ID == cable.ID
-            ? $"Вивід звуку Windows → {cable.FriendlyName} ✅"
-            : $"Windows не дала перемкнути вивід звуку (зараз: {now.FriendlyName}).");
+            ? $"Вивід звуку Windows → {AudioNames.Of(cable)} ✅"
+            : $"Windows не дала перемкнути вивід звуку (зараз: {AudioNames.Of(now)}).");
     }
 
     private static void RestoreSpeakers()
@@ -93,17 +93,19 @@ internal static class AudioRouting
 
     private static MMDevice? FindRender(MMDeviceEnumerator en, bool isCable)
     {
-        var all = en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        List<MMDevice> all;
+        try { all = en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList(); }
+        catch { return null; }
         if (!isCable) return all.FirstOrDefault(d => !IsCable(d));
         // Prefer the plain "CABLE Input" over "CABLE In 16ch".
-        return all.FirstOrDefault(d => d.FriendlyName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
-               ?? all.FirstOrDefault(d => IsCable(d) && !d.FriendlyName.Contains("16ch", StringComparison.OrdinalIgnoreCase))
+        return all.FirstOrDefault(d => AudioNames.Of(d).StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
+               ?? all.FirstOrDefault(d => IsCable(d) && !AudioNames.Of(d).Contains("16ch", StringComparison.OrdinalIgnoreCase))
                ?? all.FirstOrDefault(IsCable);
     }
 
     private static bool IsCable(MMDevice d) =>
-        d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-        d.FriendlyName.Contains("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase);
+        AudioNames.Of(d).Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
+        AudioNames.Of(d).Contains("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase);
 
     private static void SetDefault(string deviceId)
     {
@@ -142,6 +144,16 @@ internal static class AudioRouting
     [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
     private class PolicyConfigClient
     {
+    }
+}
+
+/// Reading a device's name can fail for a broken/half-removed device — such devices are simply skipped.
+internal static class AudioNames
+{
+    public static string Of(MMDevice d)
+    {
+        try { return d.FriendlyName ?? ""; }
+        catch { return ""; }
     }
 }
 
