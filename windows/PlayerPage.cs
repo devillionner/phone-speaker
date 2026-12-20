@@ -14,13 +14,16 @@ internal static class PlayerPage
 <meta name="apple-mobile-web-app-title" content="Екран з ПК">
 <title>Екран з ПК</title>
 <style>
-  html,body{margin:0;height:100%;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif}
+  html,body{margin:0;height:100%;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif;
+    overscroll-behavior:none;-webkit-text-size-adjust:100%}
+  body.on{overflow:hidden;position:fixed;inset:0}
   #start{padding:24px;max-width:520px;margin:0 auto}
-  #v{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;display:none;touch-action:none}
+  #v{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;object-fit:contain;background:#000;display:none;touch-action:none}
   body.on #v{display:block}
   body.on #start{display:none}
-  body.on.panel #start{display:block;position:fixed;left:0;right:0;top:0;z-index:2;max-width:none;
-    background:rgba(20,20,20,.94);max-height:100vh;overflow:auto;box-sizing:border-box}
+  body.on.panel #start{display:block;position:fixed;inset:0;z-index:2;max-width:none;
+    background:rgba(20,20,20,.95);overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;
+    padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}
   .fab{position:fixed;right:max(12px,env(safe-area-inset-right));z-index:3;display:none;background:rgba(60,60,60,.55);
     color:#fff;border:0;border-radius:22px;height:44px;min-width:44px;padding:0 10px;font-size:20px;white-space:nowrap}
   #gear{top:max(12px,env(safe-area-inset-top))}
@@ -59,6 +62,23 @@ internal static class PlayerPage
   body.on.stopped #paused{display:flex}
   #paused .t{font-size:26px;font-weight:600}
   #paused .sub{margin-top:10px;font-size:15px;color:#bbb}
+  @media (orientation: landscape) and (max-height: 560px) {
+    #start, body.on.panel #start{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-content:start;max-width:none;
+      padding:12px max(76px, calc((100vw - 800px) / 2)) 12px max(20px, env(safe-area-inset-left), calc((100vw - 800px) / 2))}
+    body.on #start{display:none}
+    #start .full{grid-column:1 / -1}
+    h2{margin:2px 0 6px;font-size:22px}
+    .row{margin:8px 0}
+    .lbl{font-size:14px;margin-bottom:4px}
+    select{padding:9px 36px 9px 12px;font-size:16px}
+    .seg button{padding:9px;font-size:16px}
+    button.big{padding:11px;font-size:19px;margin-top:6px}
+    .s{margin:8px 0}
+    .chk{font-size:15px}
+    #shint{display:none}
+    .row{margin:4px 0}
+    .s{margin:4px 0}
+  }
 </style>
 </head>
 <body>
@@ -69,7 +89,7 @@ internal static class PlayerPage
 <button id="fs" class="fab" aria-label="Повний екран">⛶</button>
 <div id="appname"></div>
 <div id="start">
-  <h2>📺 Екран і звук з ПК</h2>
+  <h2 class="full">📺 Екран і звук з ПК</h2>
 
   <div class="row">
     <div class="lbl">Що показувати тут</div>
@@ -89,7 +109,7 @@ internal static class PlayerPage
   </div>
 
   <div class="row" id="sync">
-    <div class="lbl">Синхронізація звуку: авто (<span id="auto">—</span>) + підстроювання <b id="dv">0</b> мс</div>
+    <div class="lbl">Синхронізація: авто (<span id="auto">—</span>), підправити: <b id="dv">0</b> мс</div>
     <input type="range" id="d" min="-300" max="300" step="10" value="0">
   </div>
 
@@ -101,14 +121,14 @@ internal static class PlayerPage
     </select>
   </div>
 
-  <div class="row">
+  <div class="row full">
     <label class="chk"><input type="checkbox" id="touch" checked> Керування дотиком (тап — клік, утримання — правий клік, свайп — прокрутка)</label>
   </div>
 
-  <button class="big" id="go">Почати</button>
-  <button class="big" id="done">Готово</button>
-  <div class="s" id="st"></div>
-  <p class="h">Щоб вікно з'явилося тут — перетягни його мишкою за правий край екрана ноутбука.<br>
+  <button class="big full" id="go">Почати</button>
+  <button class="big full" id="done">Готово</button>
+  <div class="s full" id="st"></div>
+  <p class="h full">Щоб вікно з'явилося тут — перетягни його мишкою за правий край екрана ноутбука.<br>
   Звук і картинка вирівнюються автоматично; повзунок — якщо хочеш підправити вручну.<br>
   <span id="tip"></span></p>
 </div>
