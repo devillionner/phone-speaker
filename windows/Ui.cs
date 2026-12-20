@@ -278,8 +278,9 @@ internal sealed class MainForm : Form
             MessageBox.Show(this, q, "PhoneSpeaker", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
     }
 
-    private void HideToTray()
+    public void HideToTray()
     {
+        IsHiddenInTray = true;
         Hide();
         if (!trayHintShown)
         {
@@ -290,6 +291,7 @@ internal sealed class MainForm : Form
 
     private void ShowFromTray()
     {
+        IsHiddenInTray = false;
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -311,6 +313,8 @@ internal sealed class MainForm : Form
     });
 
     public void CloseFromAnyThread() => Ui(Close);
+
+    public bool IsHiddenInTray { get; private set; }
 
     public void SetQr(string link, Image image) => Ui(() =>
     {

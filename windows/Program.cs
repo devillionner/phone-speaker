@@ -62,6 +62,7 @@ internal static class Program
         form.UninstallRequested += () => Uninstall(form);
         form.Shown += (_, _) =>
         {
+            if (args.Contains("--hidden")) form.BeginInvoke(form.HideToTray); // was in the tray before an update
             var t = new Thread(() => Startup(form)) { IsBackground = true };
             t.SetApartmentState(ApartmentState.MTA);
             t.Start();
@@ -103,6 +104,7 @@ internal static class Program
             Capture.Start(device);
             WebServer.Start(WebPort);
             Ffmpeg.PrepareInBackground();
+            Updater.StartBackgroundChecks(form);
 
             var ips = LocalAddresses();
             if (ips.Count == 0)
