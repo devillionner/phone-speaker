@@ -11,125 +11,184 @@ internal static class PlayerPage
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Екран з ПК">
-<title>Екран з ПК</title>
+<meta name="apple-mobile-web-app-title" content="PhoneSpeaker">
+<meta name="theme-color" content="#02030A">
+<title>PhoneSpeaker</title>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <style>
-  html,body{margin:0;height:100%;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif;
-    overscroll-behavior:none;-webkit-text-size-adjust:100%}
-  body.on{overflow:hidden;position:fixed;inset:0}
-  #start{padding:24px;max-width:520px;margin:0 auto}
+  :root{--field:#02030A;--glass:rgba(16,17,20,.56);--glass-strong:rgba(20,21,25,.86);--sunken:rgba(255,255,255,.035);--raised:rgba(255,255,255,.07);
+    --line:rgba(255,255,255,.08);--line-strong:rgba(255,255,255,.16);--ink:#F3F3F0;--ink-2:rgba(243,243,240,.66);--ink-3:rgba(243,243,240,.46);
+    --action:#F3F3F0;--action-ink:#0A0A0B;--ok:#22D47A;--hot:#FF4A1C;--ease:cubic-bezier(.16,1,.3,1);
+    --font:"Segoe UI Variable Display","Segoe UI Variable Text",-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--field);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.45;
+    overscroll-behavior:none;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+  button,select,input{font:inherit;color:inherit}
+  button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+  body::before{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:radial-gradient(70% 55% at 10% 0%,rgba(28,58,248,.42),transparent 70%),radial-gradient(60% 45% at 100% 100%,rgba(156,178,255,.12),transparent 70%)}
+  body::after{content:'';position:fixed;inset:0;z-index:9;pointer-events:none;opacity:.16;mix-blend-mode:overlay;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+  body.on::before,body.on::after{display:none}
+  body.on{overflow:hidden;position:fixed;inset:0;background:#000}
+  .ico{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+  #start{position:relative;z-index:1;max-width:540px;margin:0 auto;
+    padding:max(20px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+    animation:rise .32s var(--ease) both}
   #v{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;object-fit:contain;background:#000;display:none;touch-action:none}
   body.on #v{display:block}
   body.on #start{display:none}
-  body.on.panel #start{display:block;position:fixed;inset:0;z-index:2;max-width:none;
-    background:rgba(20,20,20,.95);overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;
-    padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}
+  body.on.panel #start{display:block;position:fixed;inset:0;z-index:5;max-width:none;overflow:auto;-webkit-overflow-scrolling:touch;
+    background:rgba(2,3,10,.82);-webkit-backdrop-filter:blur(28px) saturate(140%);backdrop-filter:blur(28px) saturate(140%);
+    padding-left:max(18px,env(safe-area-inset-left),calc((100vw - 540px) / 2));padding-right:max(18px,env(safe-area-inset-right),calc((100vw - 540px) / 2))}
+  .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:6px 2px 16px}
+  .brand{font-size:24px;font-weight:600;letter-spacing:-.01em}
+  .brand small{display:block;font-size:13px;font-weight:400;color:var(--ink-3);letter-spacing:0;margin-top:2px}
+  .row{margin:10px 0;padding:14px 16px;background:var(--glass);border:1px solid var(--line);border-radius:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+  .lbl{font-size:13.5px;color:var(--ink-2);margin-bottom:8px}
+  .hint{font-size:12.5px;color:var(--ink-3);margin:-4px 0 8px}
+  select{width:100%;font-size:16px;padding:12px 40px 12px 14px;border-radius:14px;border:1px solid var(--line);background-color:var(--sunken);color:var(--ink);
+    -webkit-appearance:none;appearance:none;transition:border-color .16s;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23a8a8a5' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 15px center}
+  select:focus{outline:none;border-color:var(--line-strong)}
+  select option{background:#141519;color:var(--ink)}
+  input[type=range]{width:100%;-webkit-appearance:none;appearance:none;background:transparent;height:28px;margin:0}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(255,255,255,.14)}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--action);margin-top:-9px;border:0;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.14)}
+  input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--action);border:0}
+  .chk{font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:14px;cursor:pointer;line-height:1.35}
+  .chk + .chk{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+  .chk small{display:block;color:var(--ink-3);font-size:12.5px;margin-top:2px}
+  input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:46px;height:28px;border-radius:999px;margin:0;position:relative;
+    background:rgba(255,255,255,.12);border:1px solid var(--line);transition:background .2s var(--ease)}
+  input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--ink);
+    transition:transform .24s var(--ease),background .2s}
+  input[type=checkbox]:checked{background:var(--action)}
+  input[type=checkbox]:checked::after{transform:translateX(18px);background:var(--action-ink)}
+  .seg{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--sunken);border:1px solid var(--line)}
+  .seg button{flex:1;font-size:15px;font-weight:500;padding:10px 12px;border-radius:999px;border:0;background:transparent;color:var(--ink-2);
+    transition:background .2s var(--ease),color .2s}
+  .seg button.sel{background:var(--action);color:var(--action-ink)}
+  .seg button:active{transform:scale(.985)}
+  button.big{display:block;font-size:17px;font-weight:600;height:54px;border-radius:999px;border:0;background:var(--action);color:var(--action-ink);
+    width:100%;margin-top:16px;transition:transform .12s var(--ease),background .16s}
+  button.big:active{transform:scale(.985);background:#fff}
+  #done{display:none}
+  body.on #done{display:block}
+  #go{display:block}
+  body.on #go{display:none}
+  .s{margin:12px 4px 0;font-size:13px;color:var(--ink-3);text-align:center}
+  .h{color:var(--ink-3);font-size:13px;line-height:1.55;margin:16px 4px 0}
+  .inst{font-size:13.5px;line-height:1.55;color:var(--ink-2)}
+  .inst b{color:var(--ink);font-weight:600}
+  #shint{margin-top:10px;font-size:12.5px;color:var(--ink-3)}
+
+  #paused{position:fixed;inset:0;z-index:1;display:none;align-items:center;justify-content:center;background:rgba(2,3,10,.55);padding:24px;pointer-events:none}
+  body.on.stopped #paused{display:flex}
+  #paused .card{text-align:center;padding:22px 26px;border-radius:24px;background:var(--glass-strong);border:1px solid var(--line-strong);
+    -webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);animation:pop .3s var(--ease) both;max-width:420px}
+  #paused .t{font-size:19px;font-weight:600}
+  #paused .sub{margin-top:6px;font-size:14px;color:var(--ink-2)}
+
   #handle{position:fixed;left:max(2px,calc(env(safe-area-inset-left) + 2px));top:50%;transform:translateY(-50%);
     width:30px;height:110px;z-index:3;display:none;touch-action:none;-webkit-tap-highlight-color:transparent}
-  #handle::after{content:'';position:absolute;left:11px;top:0;bottom:0;width:5px;border-radius:3px;background:rgba(255,255,255,.14)}
+  #handle::after{content:'';position:absolute;left:11px;top:0;bottom:0;width:5px;border-radius:3px;background:rgba(255,255,255,.14);transition:background .2s}
   body.on #handle{display:block}
   body.menu #handle::after{background:rgba(255,255,255,.55)}
-  #menu{position:fixed;left:calc(max(2px,env(safe-area-inset-left) + 2px) + 34px);top:50%;transform:translateY(-50%);z-index:3;
-    display:none;flex-direction:column;gap:4px;background:rgba(28,28,28,.94);border:1px solid #3a3a3a;border-radius:16px;padding:6px;max-width:70vw}
-  body.on.menu #menu{display:flex}
-  #menu button{display:none;align-items:center;gap:10px;background:transparent;color:#fff;border:0;font-size:16px;
-    padding:11px 14px;border-radius:11px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #menu button:active{background:rgba(255,255,255,.12)}
-  #menu #mGear{display:flex}
+  #menu{position:fixed;left:calc(max(2px,env(safe-area-inset-left) + 2px) + 36px);top:50%;transform:translateY(-50%);z-index:3;
+    display:none;flex-direction:column;gap:2px;padding:6px;max-width:72vw;border-radius:20px;
+    background:var(--glass-strong);border:1px solid var(--line-strong);-webkit-backdrop-filter:blur(28px) saturate(140%);backdrop-filter:blur(28px) saturate(140%);
+    box-shadow:0 24px 64px -24px rgba(0,0,0,.7)}
+  body.on.menu #menu{display:flex;animation:menu-in .22s var(--ease) both}
+  #menu button{display:none;align-items:center;gap:12px;background:transparent;color:var(--ink);border:0;font-size:15px;
+    padding:11px 14px 11px 12px;border-radius:14px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .14s}
+  #menu button .ico{color:var(--ink-2)}
+  #menu button span{overflow:hidden;text-overflow:ellipsis}
+  #menu button:active,#menu button:hover{background:var(--raised)}
+  #menu #mGear,#menu #mGest{display:flex}
   body.hasapp #menu #mApp{display:flex}
   body.canfs #menu #mFs{display:flex}
-  #appname{position:fixed;left:50%;transform:translateX(-50%);top:max(10px,env(safe-area-inset-top));z-index:3;display:none;
-    background:rgba(0,0,0,.75);color:#eee;font-size:14px;padding:6px 12px;border-radius:10px;max-width:80vw;
-    text-align:center;line-height:1.35}
-  body.on.showname #appname{display:block}
+  #appname{position:fixed;left:50%;transform:translateX(-50%);top:max(12px,env(safe-area-inset-top));z-index:3;display:none;
+    background:var(--glass-strong);border:1px solid var(--line-strong);-webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);
+    color:var(--ink);font-size:14px;padding:8px 16px;border-radius:999px;max-width:86vw;text-align:center;line-height:1.35}
+  body.on.showname #appname{display:block;animation:toast-in .24s var(--ease) both}
   body.panel #handle, body.panel #menu, body.panel #appname{display:none !important}
-  #gest{position:fixed;inset:0;z-index:4;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.72);
-    padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left))}
-  body.gest #gest{display:flex}
-  #gest .card{background:#1c1c1c;border:1px solid #3a3a3a;border-radius:18px;padding:18px 20px;max-width:560px;width:100%;
-    max-height:100%;overflow:auto;box-sizing:border-box}
-  #gest h3{margin:0 0 12px;font-size:19px;font-weight:600}
+
+  #gest{position:fixed;inset:0;z-index:6;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);
+    padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  body.gest #gest{display:flex;animation:fade .2s ease-out both}
+  #gest .card{background:var(--glass-strong);border:1px solid var(--line-strong);border-radius:24px;padding:20px;max-width:580px;width:100%;
+    max-height:100%;overflow:auto;-webkit-backdrop-filter:blur(28px) saturate(140%);backdrop-filter:blur(28px) saturate(140%);
+    box-shadow:0 24px 64px -24px rgba(0,0,0,.7);animation:pop .28s var(--ease) both}
+  #gest h3{margin:0 0 14px;font-size:18px;font-weight:600}
   #gest .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
-  #gest .it{display:flex;align-items:center;gap:12px;font-size:15px;line-height:1.3}
-  #gest .ic{flex:none;width:46px;height:46px;border-radius:12px;background:#2a2a2a;display:flex;align-items:center;justify-content:center;font-size:22px}
-  #gest .it b{display:block;font-size:15px}
-  #gest .it span{color:#aaa;font-size:13px}
-  #gest button{margin-top:14px;width:100%;font-size:17px;padding:12px;border-radius:12px;border:0;background:#2e7d32;color:#fff}
-  .inst{background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.5;color:#ccc}
-  .inst b{color:#eee}
-  h2{margin:8px 0 18px}
-  .row{margin:18px 0}
-  .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
-  .hint{font-size:12px;color:#777;margin:-2px 0 6px}
-  select{width:100%;font-size:17px;padding:12px 40px 12px 14px;border-radius:12px;border:1px solid #444;background:#1e1e1e;color:#eee;
-    -webkit-appearance:none;appearance:none;
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23aaa' stroke-width='2' fill='none'/%3E%3C/svg%3E");
-    background-repeat:no-repeat;background-position:right 14px center}
-  input[type=range]{width:100%;accent-color:#2e7d32}
-  input[type=checkbox]{accent-color:#2e7d32;width:20px;height:20px;flex:none}
-  .chk{font-size:16px;display:flex;align-items:center;gap:8px}
-  .seg{display:flex;gap:8px}
-  .seg button{flex:1;font-size:17px;padding:13px;border-radius:12px;border:1px solid #444;background:#222;color:#ddd}
-  .seg button.sel{background:#2e7d32;border-color:#2e7d32;color:#fff}
-  button.big{font-size:22px;padding:18px;border-radius:14px;border:0;background:#2e7d32;color:#fff;width:100%;margin-top:10px}
-  #done{display:none;background:#333}
-  body.on #done{display:block}
-  .s{margin:14px 0;font-size:15px;color:#ccc}
-  .h{color:#888;font-size:13px;line-height:1.45}
-  #shint{margin-top:8px;font-size:13px;color:#888}
-  #paused{position:fixed;inset:0;z-index:1;display:none;align-items:center;justify-content:center;flex-direction:column;
-    background:rgba(0,0,0,.62);text-align:center;padding:24px;box-sizing:border-box;pointer-events:none}
-  body.on.stopped #paused{display:flex}
-  #paused .t{font-size:26px;font-weight:600}
-  #paused .sub{margin-top:10px;font-size:15px;color:#bbb}
+  #gest .it{display:flex;align-items:center;gap:12px;font-size:14px;line-height:1.3}
+  #gest .ic{flex:none;width:44px;height:44px;border-radius:14px;background:var(--raised);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--ink)}
+  #gest .ic .ico{width:22px;height:22px}
+  #gest .it b{display:block;font-size:14.5px;font-weight:600}
+  #gest .it span{color:var(--ink-2);font-size:13px}
+  #gest button{margin-top:16px;width:100%;height:48px;font-size:16px;font-weight:600;border-radius:999px;border:0;background:var(--action);color:var(--action-ink)}
+
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}}
+  @keyframes pop{from{opacity:0;transform:translateY(12px) scale(.97)}}
+  @keyframes fade{from{opacity:0}}
+  @keyframes menu-in{from{opacity:0;transform:translateY(-50%) translateX(-8px)}}
+  @keyframes toast-in{from{opacity:0;transform:translateX(-50%) translateY(-8px)}}
+  body.on.panel #start{animation:sheet-in .3s var(--ease) both}
+  @keyframes sheet-in{from{opacity:0;transform:translateY(16px)}}
+  @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+
   @media (orientation: landscape) and (max-height: 560px) {
-    #start, body.on.panel #start{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-content:start;max-width:none;
-      padding:12px max(24px, env(safe-area-inset-right), calc((100vw - 800px) / 2)) 12px max(24px, env(safe-area-inset-left), calc((100vw - 800px) / 2))}
+    #start, body.on.panel #start{display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-content:start;max-width:none;
+      padding:10px max(20px, env(safe-area-inset-right), calc((100vw - 860px) / 2)) 14px max(20px, env(safe-area-inset-left), calc((100vw - 860px) / 2))}
     body.on #start{display:none}
+    body.on.panel #start{display:grid}
     #start .full{grid-column:1 / -1}
-    h2{margin:2px 0 6px;font-size:22px}
-    .row{margin:8px 0}
-    .lbl{font-size:14px;margin-bottom:4px}
-    select{padding:9px 36px 9px 12px;font-size:16px}
-    .seg button{padding:9px;font-size:16px}
-    button.big{padding:11px;font-size:19px;margin-top:6px}
-    .s{margin:8px 0}
-    .chk{font-size:15px}
+    .top{margin:2px 2px 4px}
+    .brand{font-size:20px}
+    .row{margin:5px 0;padding:10px 14px}
+    .lbl{font-size:13px;margin-bottom:6px}
+    select{padding:9px 36px 9px 12px;font-size:15px}
+    .seg button{padding:7px}
+    button.big{height:46px;margin-top:8px;font-size:16px}
     #shint{display:none}
-    .row{margin:4px 0}
-    .s{margin:4px 0}
+    .h{margin-top:8px}
   }
 </style>
 </head>
 <body>
 <canvas id="v"></canvas>
-<div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
+<div id="paused"><div class="card"><div class="t">Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div></div>
 <div id="handle" role="button" aria-label="Меню"></div>
 <div id="menu">
-  <button type="button" id="mGear">⚙&nbsp; Налаштування</button>
-  <button type="button" id="mApp">🔊📱&nbsp; Звук вікна</button>
-  <button type="button" id="mFs">⛶&nbsp; Повний екран</button>
-  <button type="button" id="mGest" style="display:flex">✋&nbsp; Жести</button>
+  <button type="button" id="mGear"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Налаштування</span></button>
+  <button type="button" id="mApp"><svg class="ico" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3.5v6h3L11 19z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12"/></svg><span>Звук вікна</span></button>
+  <button type="button" id="mFs"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Повний екран</span></button>
+  <button type="button" id="mGest"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="7"/></svg><span>Жести</span></button>
 </div>
 <div id="appname"></div>
 <div id="gest">
   <div class="card">
     <h3>Як керувати ноутбуком з цього екрана</h3>
     <div class="g">
-      <div class="it"><div class="ic">👆</div><div><b>Тап</b><span>клік лівою кнопкою</span></div></div>
-      <div class="it"><div class="ic" style="font-size:15px;letter-spacing:-3px;white-space:nowrap">👆👆</div><div><b>Подвійний тап</b><span>подвійний клік (відкрити)</span></div></div>
-      <div class="it"><div class="ic">✋</div><div><b>Утримання ~0,6 с</b><span>правий клік (меню)</span></div></div>
-      <div class="it"><div class="ic">↕️</div><div><b>Свайп пальцем</b><span>прокрутка вгору-вниз і вбік</span></div></div>
-      <div class="it"><div class="ic">✌️</div><div><b>Тап двома пальцями</b><span>меню PhoneSpeaker</span></div></div>
-      <div class="it"><div class="ic">▕</div><div><b>Смужка зліва</b><span>теж відкриває меню</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg></div><div><b>Тап</b><span>клік лівою кнопкою</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5"/></svg></div><div><b>Подвійний тап</b><span>подвійний клік (відкрити)</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/></svg></div><div><b>Утримання ~0,6 с</b><span>правий клік (меню)</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg></div><div><b>Свайп пальцем</b><span>прокрутка вгору-вниз і вбік</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="3"/><circle cx="15.5" cy="12" r="3"/></svg></div><div><b>Тап двома пальцями</b><span>меню PhoneSpeaker</span></div></div>
+      <div class="it"><div class="ic"><svg class="ico" viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M11 9l3 3-3 3"/></svg></div><div><b>Смужка зліва</b><span>теж відкриває меню</span></div></div>
     </div>
     <button type="button" id="gestOk">Зрозуміло</button>
   </div>
 </div>
 <div id="start">
-  <h2 class="full">📺 Екран і звук з ПК</h2>
+  <div class="top full">
+    <div class="brand">PhoneSpeaker<small>Екран і звук з ноутбука</small></div>
+  </div>
 
   <div class="row">
     <div class="lbl">Що показувати тут</div>
@@ -142,14 +201,14 @@ internal static class PlayerPage
   <div class="row">
     <div class="lbl">Звук</div>
     <div class="seg">
-      <button type="button" id="sp" class="sel">📱 Тут</button>
-      <button type="button" id="sl">💻 На ноутбуці</button>
+      <button type="button" id="sp" class="sel">Тут</button>
+      <button type="button" id="sl">На ноутбуці</button>
     </div>
     <div id="shint"></div>
   </div>
 
   <div class="row" id="sync">
-    <div class="lbl">Синхронізація: авто (<span id="auto">—</span>), підправити: <b id="dv">0</b> мс</div>
+    <div class="lbl">Синхронізація: авто (<span id="auto">—</span>), підправити: <span id="dv">0</span> мс</div>
     <div class="hint">Звук відстає — тягни вліво, звук поспішає — вправо.</div>
     <input type="range" id="d" min="-300" max="300" step="10" value="0">
   </div>
@@ -163,11 +222,8 @@ internal static class PlayerPage
   </div>
 
   <div class="row full">
-    <label class="chk"><input type="checkbox" id="fill"> Заповнити весь екран телефону</label>
-  </div>
-
-  <div class="row full">
-    <label class="chk"><input type="checkbox" id="touch" checked> Керування дотиком (тап — клік, утримання — правий клік, свайп — прокрутка)</label>
+    <label class="chk"><span>Заповнити весь екран<small>Другий екран набуде форми цього пристрою</small></span><input type="checkbox" id="fill"></label>
+    <label class="chk"><span>Керування дотиком<small>Тап — клік, утримання — правий клік, свайп — прокрутка</small></span><input type="checkbox" id="touch" checked></label>
   </div>
 
   <div class="row full">
@@ -180,7 +236,6 @@ internal static class PlayerPage
   <div class="s full" id="st"></div>
   <p class="h full">Щоб вікно з'явилося тут — перетягни його мишкою за правий край екрана ноутбука.<br>
   Меню — тонка смужка біля лівого краю (або тап двома пальцями).<br>
-  Звук і картинка вирівнюються автоматично; повзунок — якщо хочеш підправити вручну.<br>
   <span id="tip"></span></p>
 </div>
 <audio id="out" playsinline></audio>
@@ -243,7 +298,7 @@ $('inst').innerHTML = isIOS
   ? '<b>iPhone / iPad:</b> «Поділитися» (квадрат зі стрілкою) → «На початковий екран» → увімкни «Відкрити як вебзастосунок» → «Додати». З іконки сторінка відкривається на весь екран, без панелей Safari.'
   : isAndroid
   ? '<b>Android (Chrome):</b> меню ⋮ → «Додати на головний екран» → «Додати». Іконка відкриває цю сторінку, а «Почати» вмикає повний екран без панелей браузера.'
-  : '<b>iPhone / iPad:</b> «Поділитися» → «На початковий екран». <b>Android:</b> меню ⋮ → «Додати на головний екран». <b>Комп’ютер:</b> пункт ⛶ у меню — повний екран.';
+  : '<b>iPhone / iPad:</b> «Поділитися» → «На початковий екран». <b>Android:</b> меню ⋮ → «Додати на головний екран». <b>Комп’ютер:</b> пункт «Повний екран» у меню.';
 
 function showGestures() { closeMenu(); document.body.classList.add('gest'); }
 $('gestOk').onclick = () => { document.body.classList.remove('gest'); try { localStorage.setItem('gestSeen', '1'); } catch (e) {} };
@@ -302,7 +357,7 @@ function showApp(j, announce) {
   const has = !!(j && j.app);
   document.body.classList.toggle('hasapp', has);
   if (!has) return;
-  $('mApp').textContent = (j.onPhone ? '🔊📱  ' : '🔊💻  ') + j.app + (j.onPhone ? ' — тут' : ' — на ноутбуці');
+  $('mApp').querySelector('span').textContent = j.app + (j.onPhone ? ' — звук тут' : ' — звук на ноутбуці');
   $('appname').textContent = j.app + (j.onPhone ? ' — звук тут' : ' — звук на ноутбуці');
   if (announce) {
     document.body.classList.add('showname');
@@ -382,7 +437,7 @@ $('go').onclick = async () => {
   out.srcObject = dest.stream;
   await ctx.resume();
   if ('mediaSession' in navigator) {
-    try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Екран з ПК', artist: 'PhoneSpeaker' }); } catch (e) {}
+    try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'PhoneSpeaker', artist: 'Екран і звук з ноутбука' }); } catch (e) {}
   }
   keepAwake();
   const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
@@ -702,7 +757,7 @@ function tick() {
   }
   $('auto').textContent = videoDelay > 5 ? 'картинка +' + Math.round(videoDelay) + ' мс' : 'звук +' + Math.round(autoDelay) + ' мс';
 
-  const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: тут ✅' : 'Звук: на ноутбуці');
+  const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук тут' : 'Звук на ноутбуці');
   const pic = showVideo() ? (live ? 'Картинка: ' + fps + ' к/с (' + (codec === 'h264' ? 'H.264' : 'JPEG') + ')' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
   st.textContent = snd + '  ·  ' + pic;
   document.body.classList.toggle('stopped', showVideo() && !live && lastFrame > 0);

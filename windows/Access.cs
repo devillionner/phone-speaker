@@ -33,9 +33,12 @@ internal static class Access
 
     public const string LockedPage = """
 <!doctype html><html lang="uk"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Екран з ПК</title>
-<style>body{margin:0;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif;display:flex;
-align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box}</style>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PhoneSpeaker</title>
+<style>body{margin:0;background:#02030A;color:#F3F3F0;font-family:"Segoe UI Variable Display",-apple-system,system-ui,sans-serif;display:flex;
+align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box;
+background-image:radial-gradient(70% 55% at 10% 0%,rgba(28,58,248,.42),transparent 70%)}
+#m{max-width:360px;padding:22px 24px;border-radius:24px;background:rgba(16,17,20,.56);border:1px solid rgba(255,255,255,.08);font-size:16px;line-height:1.5}
+#m b{display:block;font-size:19px;font-weight:600;margin-bottom:6px}</style>
 </head><body><div id="m"></div>
 <script>
 var k = null;
@@ -43,7 +46,7 @@ try { k = localStorage.getItem('k'); } catch (e) {}
 if (k && location.search.indexOf('k=') < 0) location.replace('/?k=' + encodeURIComponent(k));
 else {
   try { localStorage.removeItem('k'); } catch (e) {}
-  document.getElementById('m').innerHTML = '🔒<br><br>Відскануй QR-код у вікні PhoneSpeaker на ноутбуці.';
+  document.getElementById('m').innerHTML = '<b>PhoneSpeaker</b>Відскануй QR-код у вікні PhoneSpeaker на ноутбуці.';
 }
 </script></body></html>
 """;
