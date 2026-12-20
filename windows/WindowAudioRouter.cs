@@ -11,7 +11,7 @@ internal static class WindowAudioRouter
 {
     private static readonly object gate = new();
     private static MonitorInfo? target;
-    private static readonly Dictionary<string, int> routed = new(StringComparer.OrdinalIgnoreCase); // exe path → pid
+    private static readonly Dictionary<string, HashSet<int>> routed = new(StringComparer.OrdinalIgnoreCase); // exe path → routed pids
     private static IAudioPolicyConfigFactory? factory;
     private static bool started;
 
@@ -72,17 +72,28 @@ internal static class WindowAudioRouter
                 var want = t == null ? new Dictionary<string, int>() : AppsOnMonitor(t);
                 var cableId = AudioRouting.CableRenderId();
 
+                // Browsers and many apps play sound from helper processes with the same .exe — find them too.
+                var audioPids = want.Count == 0 ? new Dictionary<string, HashSet<int>>() : AudioSessionPids(want.Keys);
+
                 lock (gate)
                 {
                     if (cableId != null)
                     {
-                        foreach (var (exe, pid) in want)
+                        foreach (var (exe, windowPid) in want)
                         {
-                            if (routed.ContainsKey(exe)) continue;
-                            if (SetEndpoint(pid, cableId))
+                            var pids = new HashSet<int> { windowPid };
+                            if (audioPids.TryGetValue(exe, out var extra)) pids.UnionWith(extra);
+                            bool isNew = !routed.TryGetValue(exe, out var done);
+                            done ??= new HashSet<int>();
+                            foreach (var pid in pids)
                             {
-                                routed[exe] = pid;
-                                Program.Status($"🔊 {Path.GetFileNameWithoutExtension(exe)} → звук на айфоні");
+                                if (done.Contains(pid)) continue;
+                                if (SetEndpoint(pid, cableId)) done.Add(pid);
+                            }
+                            if (done.Count > 0)
+                            {
+                                routed[exe] = done;
+                                if (isNew) Program.Status($"🔊 {Path.GetFileNameWithoutExtension(exe)} → звук на айфоні");
                             }
                         }
                     }
@@ -105,8 +116,51 @@ internal static class WindowAudioRouter
 
     private static void Release(string exe)
     {
-        var pid = LivePid(exe, routed.TryGetValue(exe, out var p) ? p : 0);
-        if (pid != 0) SetEndpoint(pid, null);
+        bool any = false;
+        if (routed.TryGetValue(exe, out var pids))
+        {
+            foreach (var pid in pids)
+            {
+                if (string.Equals(ExePath(pid), exe, StringComparison.OrdinalIgnoreCase) && SetEndpoint(pid, null)) any = true;
+            }
+        }
+        if (!any)
+        {
+            var pid = LivePid(exe, 0);
+            if (pid != 0) SetEndpoint(pid, null);
+        }
+    }
+
+    /// pids of processes (with one of the given .exe paths) that currently have an audio session on any output.
+    private static Dictionary<string, HashSet<int>> AudioSessionPids(IEnumerable<string> exes)
+    {
+        var wanted = new HashSet<string>(exes, StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            foreach (var dev in en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.DeviceState.Active))
+            {
+                try
+                {
+                    var mgr = dev.AudioSessionManager;
+                    mgr.RefreshSessions();
+                    var sessions = mgr.Sessions;
+                    for (int i = 0; i < sessions.Count; i++)
+                    {
+                        int pid = (int)sessions[i].GetProcessID;
+                        if (pid == 0) continue;
+                        var exe = ExePath(pid);
+                        if (exe == null || !wanted.Contains(exe)) continue;
+                        if (!result.TryGetValue(exe, out var set)) result[exe] = set = new HashSet<int>();
+                        set.Add(pid);
+                    }
+                }
+                catch { /* skip this device */ }
+            }
+        }
+        catch { /* ignore */ }
+        return result;
     }
 
     private static int LivePid(string exe, int preferred)
