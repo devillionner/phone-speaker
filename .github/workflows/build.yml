@@ -1,0 +1,71 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build unsigned app
+        working-directory: ios
+        run: |
+          xcodebuild -project PhoneSpeaker.xcodeproj -scheme PhoneSpeaker \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package .ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PhoneSpeaker.app Payload/
+          zip -qry ../PhoneSpeaker.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: PhoneSpeaker.ipa
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish single exe
+        run: >
+          dotnet publish windows/PhoneSpeaker.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -o out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/PhoneSpeaker.exe
+
+  release:
+    needs: [ios, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create latest dist/PhoneSpeaker.ipa dist/PhoneSpeaker.exe \
+            --repo "${{ github.repository }}" --title "PhoneSpeaker" \
+            --notes "Остання збірка: PhoneSpeaker.ipa для айфона, PhoneSpeaker.exe для ноутбука."
