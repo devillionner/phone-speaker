@@ -47,10 +47,19 @@ internal static class AudioRouting
     {
         using var en = new MMDeviceEnumerator();
         var cable = FindRender(en, isCable: true);
-        if (cable == null) return;
+        if (cable == null)
+        {
+            Program.Status("Не знайшов «CABLE Input» серед пристроїв виводу.");
+            return;
+        }
         var current = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         if (!IsCable(current)) Settings.Set("speakers", current.ID);
         SetDefault(cable.ID);
+        using var check = new MMDeviceEnumerator();
+        var now = check.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        Program.Status(now.ID == cable.ID
+            ? $"Вивід звуку Windows → {cable.FriendlyName} ✅"
+            : $"Windows не дала перемкнути вивід звуку (зараз: {now.FriendlyName}).");
     }
 
     private static void RestoreSpeakers()
@@ -66,8 +75,15 @@ internal static class AudioRouting
         if (target != null) SetDefault(target.ID);
     }
 
-    private static MMDevice? FindRender(MMDeviceEnumerator en, bool isCable) =>
-        en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).FirstOrDefault(d => IsCable(d) == isCable);
+    private static MMDevice? FindRender(MMDeviceEnumerator en, bool isCable)
+    {
+        var all = en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        if (!isCable) return all.FirstOrDefault(d => !IsCable(d));
+        // Prefer the plain "CABLE Input" over "CABLE In 16ch".
+        return all.FirstOrDefault(d => d.FriendlyName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
+               ?? all.FirstOrDefault(d => IsCable(d) && !d.FriendlyName.Contains("16ch", StringComparison.OrdinalIgnoreCase))
+               ?? all.FirstOrDefault(IsCable);
+    }
 
     private static bool IsCable(MMDevice d) =>
         d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
@@ -78,7 +94,11 @@ internal static class AudioRouting
         var policy = (IPolicyConfig)new PolicyConfigClient();
         try
         {
-            for (int role = 0; role < 3; role++) policy.SetDefaultEndpoint(deviceId, role);
+            for (int role = 0; role < 3; role++)
+            {
+                int hr = policy.SetDefaultEndpoint(deviceId, role);
+                if (hr != 0) Program.Status($"SetDefaultEndpoint помилка 0x{hr:X8} (role {role})");
+            }
         }
         finally
         {
