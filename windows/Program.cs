@@ -24,6 +24,7 @@ internal static class Program
 
     private static void Main()
     {
+        Monitors.MakeDpiAware();
         Console.OutputEncoding = Encoding.UTF8;
         Console.Title = "PhoneSpeaker — звук на айфон";
         Console.WriteLine("PhoneSpeaker — звук з ноутбука на айфон");
@@ -171,11 +172,12 @@ internal static class Program
 /// A receiver of audio chunks with its own send thread, so one slow receiver never stalls the others.
 internal sealed class QueuedSink
 {
-    private readonly BlockingCollection<byte[]> queue = new(64);
+    private readonly BlockingCollection<byte[]> queue;
     private readonly ManualResetEventSlim dead = new(false);
 
-    public QueuedSink(Action<byte[]> write)
+    public QueuedSink(Action<byte[]> write, int capacity = 64)
     {
+        queue = new BlockingCollection<byte[]>(capacity);
         new Thread(() =>
         {
             try
@@ -304,7 +306,18 @@ internal static class WebServer
 
             var lines = request.Split("\r\n");
             var parts = lines[0].Split(' ');
-            var path = parts.Length > 1 ? parts[1] : "/";
+            var target = parts.Length > 1 ? parts[1] : "/";
+            int qmark = target.IndexOf('?');
+            var path = qmark >= 0 ? target[..qmark] : target;
+            var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (qmark >= 0)
+            {
+                foreach (var pair in target[(qmark + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = pair.IndexOf('=');
+                    if (eq > 0) query[pair[..eq]] = Uri.UnescapeDataString(pair[(eq + 1)..]);
+                }
+            }
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var line in lines.Skip(1))
             {
@@ -312,7 +325,8 @@ internal static class WebServer
                 if (c > 0) headers[line[..c].Trim()] = line[(c + 1)..].Trim();
             }
 
-            if (path.StartsWith("/ws") && headers.TryGetValue("Sec-WebSocket-Key", out var key))
+            bool isWs = headers.TryGetValue("Sec-WebSocket-Key", out var key);
+            if (isWs && (path == "/ws" || path == "/video"))
             {
                 var accept = Convert.ToBase64String(
                     SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
@@ -321,9 +335,23 @@ internal static class WebServer
                 var rb = Encoding.ASCII.GetBytes(resp);
                 stream.Write(rb, 0, rb.Length);
 
-                var sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
-                AudioHub.Add(sink);
-                Program.Status("Айфон підключився через браузер ✅");
+                QueuedSink sink;
+                if (path == "/video")
+                {
+                    int screen = query.TryGetValue("screen", out var sv) && int.TryParse(sv, out var si) ? si : 0;
+                    int width = query.TryGetValue("w", out var wv) && int.TryParse(wv, out var wi) ? wi : 1280;
+                    long quality = width > 1280 ? 75 : 70;
+                    sink = new QueuedSink(chunk => WriteFrame(stream, chunk), 2);
+                    var videoSink = sink;
+                    new Thread(() => VideoStreamer.Run(videoSink, screen, width, quality)) { IsBackground = true }.Start();
+                    Program.Status($"Айфон дивиться екран {screen + 1} ✅");
+                }
+                else
+                {
+                    sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
+                    AudioHub.Add(sink);
+                    Program.Status("Айфон підключився через браузер ✅");
+                }
 
                 // Read (and ignore) anything from the browser until it closes.
                 var buf = new byte[1024];
@@ -339,17 +367,23 @@ internal static class WebServer
                 catch { /* ignore */ }
                 sink.Kill();
                 client.Dispose();
-                Program.Status("Браузер на айфоні відключився.");
+                if (path == "/ws") Program.Status("Браузер на айфоні відключився.");
                 return;
             }
 
             byte[] body;
             string status, type;
-            if (path == "/" || path.StartsWith("/?") || path == "/index.html")
+            if (path == "/" || path == "/index.html")
             {
                 body = Encoding.UTF8.GetBytes(PlayerPage.Html);
                 status = "200 OK";
                 type = "text/html; charset=utf-8";
+            }
+            else if (path == "/screens")
+            {
+                body = Encoding.UTF8.GetBytes(Monitors.Json());
+                status = "200 OK";
+                type = "application/json";
             }
             else
             {
