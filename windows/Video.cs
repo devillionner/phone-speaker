@@ -116,6 +116,7 @@ internal static class VideoStreamer
                 try
                 {
                     gs.CopyFromScreen(m.Left, m.Top, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
+                    CursorPainter.Draw(gs, m.Left, m.Top, sw, sh);
                 }
                 catch
                 {
@@ -145,6 +146,84 @@ internal static class VideoStreamer
         {
             Program.Status("Помилка захоплення екрана: " + ex.Message);
             sink.Kill();
+        }
+    }
+}
+
+/// Draws the current mouse cursor onto a captured frame (screen capture itself doesn't include it).
+internal static class CursorPainter
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public int flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CURSORINFO info);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO info);
+
+    [DllImport("user32.dll")]
+    private static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy,
+                                          int step, IntPtr brush, int flags);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+
+    private const int CURSOR_SHOWING = 0x1;
+    private const int DI_NORMAL = 0x3;
+
+    [ThreadStatic] private static IntPtr cachedCursor;
+    [ThreadStatic] private static int hotX, hotY;
+
+    public static void Draw(Graphics g, int left, int top, int width, int height)
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci) || (ci.flags & CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero) return;
+
+        int x = ci.ptScreenPos.X - left;
+        int y = ci.ptScreenPos.Y - top;
+        if (x < -64 || y < -64 || x > width + 64 || y > height + 64) return; // cursor is on another screen
+
+        if (ci.hCursor != cachedCursor)
+        {
+            hotX = hotY = 0;
+            if (GetIconInfo(ci.hCursor, out var ii))
+            {
+                hotX = ii.xHotspot;
+                hotY = ii.yHotspot;
+                if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+            }
+            cachedCursor = ci.hCursor;
+        }
+
+        var hdc = g.GetHdc();
+        try
+        {
+            DrawIconEx(hdc, x - hotX, y - hotY, ci.hCursor, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+        }
+        finally
+        {
+            g.ReleaseHdc(hdc);
         }
     }
 }
