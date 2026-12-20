@@ -161,7 +161,7 @@ internal static class PlayerPage
   </div>
 
   <div class="row full">
-    <label class="chk"><input type="checkbox" id="fill"> Заповнити весь екран (обрізати краї картинки)</label>
+    <label class="chk"><input type="checkbox" id="fill"> Заповнити весь екран телефону</label>
   </div>
 
   <div class="row full">
@@ -203,10 +203,10 @@ dv.textContent = d.value;
 q.value = localStorage.getItem('q') || '1280';
 touch.checked = localStorage.getItem('touch') !== '0';
 const fill = $('fill');
-fill.checked = localStorage.getItem('fill') === '1';
+fill.checked = localStorage.getItem('fill') !== '0';
 function applyFill() { cv.style.objectFit = fill.checked ? 'cover' : 'contain'; }
 applyFill();
-fill.onchange = () => { localStorage.setItem('fill', fill.checked ? '1' : '0'); applyFill(); };
+fill.onchange = () => { localStorage.setItem('fill', fill.checked ? '1' : '0'); applyFill(); lastFitAspect = 0; fitScreen(); };
 d.oninput = () => { dv.textContent = d.value; localStorage.setItem('adjust', d.value); };
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
 touch.onchange = () => localStorage.setItem('touch', touch.checked ? '1' : '0');
@@ -426,7 +426,7 @@ function deviceAspect() {
 }
 function fitScreen() {
   if (!started || !showVideo() || show.value === '0') return;        // only the virtual (second) screen
-  const a = deviceAspect();
+  const a = fill.checked ? deviceAspect() : 16 / 9;                 // off: a normal 16:9 screen with black bars
   if (Math.abs(a - lastFitAspect) < 0.02) return;
   lastFitAspect = a;
   fetch(withKey('/api/fit?a=' + a.toFixed(3))).then(r => r.json()).then(j => {

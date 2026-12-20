@@ -409,7 +409,7 @@ internal static class WindowAudioRouter
                 var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
                 if (!GetMonitorInfo(mon, ref mi)) return true;
                 var r = mi.rcMonitor;
-                if (r.Left != m.Left || r.Top != m.Top || r.Right - r.Left != m.Width || r.Bottom - r.Top != m.Height) return true;
+                if (r.Left != m.Left || r.Top != m.Top) return true; // the size changes when the screen is fitted to the phone — match by position
 
                 GetWindowThreadProcessId(hwnd, out uint pid);
                 if (pid == 0 || pid == self) return true;
