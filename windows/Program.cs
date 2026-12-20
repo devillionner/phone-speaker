@@ -1,24 +1,32 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using QRCoder;
 
 namespace PhoneSpeaker;
 
 internal static class Program
 {
-    private const int IphonePort = 7777;
-    private const int OutRate = 48000;
+    private const int IphoneAppPort = 7777; // native iOS app over USB (optional)
+    private const int WebPort = 8777;       // Safari page over Wi-Fi
+    public const int OutRate = 48000;
+
+    private static readonly object logGate = new();
     private static string lastStatus = "";
 
     private static void Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
         Console.Title = "PhoneSpeaker — звук на айфон";
-        Console.WriteLine("PhoneSpeaker — звук з ноутбука на айфон по кабелю");
+        Console.WriteLine("PhoneSpeaker — звук з ноутбука на айфон");
         Console.WriteLine("Щоб вийти, просто закрий це вікно.\n");
 
         var device = PickDevice();
@@ -32,39 +40,108 @@ internal static class Program
         Console.WriteLine($"Беру звук з: {device.FriendlyName}");
         Console.WriteLine("У Мікшері гучності Windows вибери для браузера/плеєра вивід «CABLE Input».\n");
 
-        while (true)
-        {
-            TcpClient? client = null;
-            try
-            {
-                client = Usbmux.ConnectToDevice(IphonePort, out var problem);
-                if (client == null)
-                {
-                    Status(problem);
-                    Thread.Sleep(2000);
-                    continue;
-                }
+        Capture.Start(device);
+        WebServer.Start(WebPort);
+        PrintWebAddress();
 
-                Status("Підключено до айфона ✅  Звук іде на телефон.");
-                Streamer.Run(device, client, OutRate);
-            }
-            catch (Exception ex)
+        // Native iOS app over the USB cable (works only if the app is installed).
+        new Thread(UsbLoop) { IsBackground = true }.Start();
+
+        Thread.Sleep(Timeout.Infinite);
+    }
+
+    private static void PrintWebAddress()
+    {
+        var ips = LocalAddresses();
+        if (ips.Count == 0)
+        {
+            Console.WriteLine("Не знайшов Wi‑Fi мережу на ноутбуці. Підключись до Wi‑Fi і перезапусти програму.\n");
+            return;
+        }
+
+        var url = $"http://{ips[0]}:{WebPort}";
+        Console.WriteLine("════════════════════════════════════════════");
+        Console.WriteLine(" На айфоні (та сама Wi‑Fi мережа) відкрий у Safari:");
+        Console.WriteLine($"   {url}");
+        foreach (var other in ips.Skip(1))
+            Console.WriteLine($"   (або http://{other}:{WebPort})");
+        Console.WriteLine(" або наведи камеру айфона на QR-код:");
+        Console.WriteLine("════════════════════════════════════════════");
+        try
+        {
+            using var gen = new QRCodeGenerator();
+            using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.L);
+            var ascii = new AsciiQRCode(data);
+            Console.WriteLine(ascii.GetGraphic(1, "  ", "██"));
+        }
+        catch
+        {
+            // QR is optional
+        }
+        Console.WriteLine("Якщо Windows спитає про доступ до мережі — натисни «Дозволити».\n");
+    }
+
+    private static List<string> LocalAddresses()
+    {
+        var result = new List<(int rank, string ip)>();
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up) continue;
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            var name = (ni.Name + " " + ni.Description).ToLowerInvariant();
+            if (name.Contains("virtual") || name.Contains("vmware") || name.Contains("hyper-v") || name.Contains("vethernet"))
+                continue;
+            int rank = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 : 1;
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
             {
-                Status("Зв'язок з айфоном втрачено (" + ex.Message + "). Перепідключаюсь…");
+                if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                var s = ua.Address.ToString();
+                if (s.StartsWith("169.254.") || s.StartsWith("127.")) continue;
+                result.Add((rank, s));
             }
-            finally
-            {
-                client?.Dispose();
-            }
-            Thread.Sleep(1000);
+        }
+        return result.OrderBy(r => r.rank).Select(r => r.ip).Distinct().ToList();
+    }
+
+    public static void Status(string text)
+    {
+        lock (logGate)
+        {
+            if (text == lastStatus) return;
+            lastStatus = text;
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {text}");
         }
     }
 
-    private static void Status(string text)
+    private static void UsbLoop()
     {
-        if (text == lastStatus) return;
-        lastStatus = text;
-        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {text}");
+        bool reportedMissing = false;
+        while (true)
+        {
+            try
+            {
+                var client = Usbmux.ConnectToDevice(IphoneAppPort, out _);
+                if (client == null)
+                {
+                    Thread.Sleep(3000);
+                    continue;
+                }
+                client.NoDelay = true;
+                var stream = client.GetStream();
+                var sink = new QueuedSink(bytes => stream.Write(bytes, 0, bytes.Length));
+                AudioHub.Add(sink);
+                Status("Застосунок «Звук з ПК» підключено по кабелю ✅");
+                sink.WaitUntilDead();
+                client.Dispose();
+                Status("Застосунок на айфоні відключився.");
+                reportedMissing = false;
+            }
+            catch
+            {
+                if (!reportedMissing) reportedMissing = true;
+                Thread.Sleep(3000);
+            }
+        }
     }
 
     private static MMDevice? PickDevice()
@@ -91,44 +168,254 @@ internal static class Program
     }
 }
 
-/// Captures audio from a WASAPI capture device and sends it as 48 kHz stereo s16le.
-internal static class Streamer
+/// A receiver of audio chunks with its own send thread, so one slow receiver never stalls the others.
+internal sealed class QueuedSink
 {
-    public static void Run(MMDevice device, TcpClient client, int outRate)
-    {
-        client.NoDelay = true;
-        client.SendTimeout = 5000;
-        var stream = client.GetStream();
+    private readonly BlockingCollection<byte[]> queue = new(64);
+    private readonly ManualResetEventSlim dead = new(false);
 
+    public QueuedSink(Action<byte[]> write)
+    {
+        new Thread(() =>
+        {
+            try
+            {
+                foreach (var chunk in queue.GetConsumingEnumerable())
+                    write(chunk);
+            }
+            catch
+            {
+                // receiver went away
+            }
+            Kill();
+        }) { IsBackground = true }.Start();
+    }
+
+    public bool IsDead => dead.IsSet;
+
+    public void Send(byte[] chunk)
+    {
+        if (dead.IsSet) return;
+        queue.TryAdd(chunk); // if the queue is full, drop the chunk instead of building up delay
+    }
+
+    public void Kill()
+    {
+        if (dead.IsSet) return;
+        dead.Set();
+        try { queue.CompleteAdding(); } catch { /* ignore */ }
+    }
+
+    public void WaitUntilDead() => dead.Wait();
+}
+
+internal static class AudioHub
+{
+    private static readonly object gate = new();
+    private static readonly List<QueuedSink> sinks = new();
+
+    public static void Add(QueuedSink sink)
+    {
+        lock (gate) sinks.Add(sink);
+    }
+
+    public static void Broadcast(byte[] chunk)
+    {
+        lock (gate)
+        {
+            sinks.RemoveAll(s => s.IsDead);
+            foreach (var s in sinks) s.Send(chunk);
+        }
+    }
+}
+
+/// Captures audio from a WASAPI capture device and broadcasts it as 48 kHz stereo s16le.
+internal static class Capture
+{
+    public static void Start(MMDevice device)
+    {
+        new Thread(() =>
+        {
+            while (true)
+            {
+                try
+                {
+                    RunOnce(device);
+                }
+                catch (Exception ex)
+                {
+                    Program.Status("Помилка запису звуку: " + ex.Message + ". Пробую знову…");
+                }
+                Thread.Sleep(1000);
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    private static void RunOnce(MMDevice device)
+    {
         using var capture = new WasapiCapture(device, true, 10);
-        var converter = new PcmConverter(capture.WaveFormat, outRate);
-        using var done = new ManualResetEventSlim(false);
-        Exception? error = null;
+        var converter = new PcmConverter(capture.WaveFormat, Program.OutRate);
+        using var stopped = new ManualResetEventSlim(false);
 
         capture.DataAvailable += (_, e) =>
         {
-            if (done.IsSet) return;
-            try
-            {
-                var bytes = converter.Convert(e.Buffer, e.BytesRecorded);
-                if (bytes.Length > 0) stream.Write(bytes, 0, bytes.Length);
-            }
-            catch (Exception ex)
-            {
-                error ??= ex;
-                done.Set();
-            }
+            var bytes = converter.Convert(e.Buffer, e.BytesRecorded);
+            if (bytes.Length > 0) AudioHub.Broadcast(bytes);
         };
-        capture.RecordingStopped += (_, e) =>
-        {
-            error ??= e.Exception ?? new Exception("запис звуку зупинився");
-            done.Set();
-        };
+        capture.RecordingStopped += (_, _) => stopped.Set();
 
         capture.StartRecording();
-        done.Wait();
-        try { capture.StopRecording(); } catch { /* ignore */ }
-        throw error ?? new Exception("невідома помилка");
+        stopped.Wait();
+    }
+}
+
+/// Minimal HTTP + WebSocket server: serves the player page and streams audio to it.
+internal static class WebServer
+{
+    public static void Start(int port)
+    {
+        var listener = new TcpListener(IPAddress.Any, port);
+        listener.Start();
+        new Thread(() =>
+        {
+            while (true)
+            {
+                try
+                {
+                    var client = listener.AcceptTcpClient();
+                    new Thread(() => Handle(client)) { IsBackground = true }.Start();
+                }
+                catch
+                {
+                    Thread.Sleep(200);
+                }
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    private static void Handle(TcpClient client)
+    {
+        try
+        {
+            client.NoDelay = true;
+            var stream = client.GetStream();
+            var request = ReadHeaders(stream);
+            if (request == null) { client.Dispose(); return; }
+
+            var lines = request.Split("\r\n");
+            var parts = lines[0].Split(' ');
+            var path = parts.Length > 1 ? parts[1] : "/";
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var line in lines.Skip(1))
+            {
+                int c = line.IndexOf(':');
+                if (c > 0) headers[line[..c].Trim()] = line[(c + 1)..].Trim();
+            }
+
+            if (path.StartsWith("/ws") && headers.TryGetValue("Sec-WebSocket-Key", out var key))
+            {
+                var accept = Convert.ToBase64String(
+                    SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                var resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                           $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
+                var rb = Encoding.ASCII.GetBytes(resp);
+                stream.Write(rb, 0, rb.Length);
+
+                var sink = new QueuedSink(chunk => WriteFrame(stream, chunk));
+                AudioHub.Add(sink);
+                Program.Status("Айфон підключився через браузер ✅");
+
+                // Read (and ignore) anything from the browser until it closes.
+                var buf = new byte[1024];
+                try
+                {
+                    while (!sink.IsDead)
+                    {
+                        int r = stream.Read(buf, 0, buf.Length);
+                        if (r <= 0) break;
+                        if ((buf[0] & 0x0F) == 0x8) break; // close frame
+                    }
+                }
+                catch { /* ignore */ }
+                sink.Kill();
+                client.Dispose();
+                Program.Status("Браузер на айфоні відключився.");
+                return;
+            }
+
+            byte[] body;
+            string status, type;
+            if (path == "/" || path.StartsWith("/?") || path == "/index.html")
+            {
+                body = Encoding.UTF8.GetBytes(PlayerPage.Html);
+                status = "200 OK";
+                type = "text/html; charset=utf-8";
+            }
+            else
+            {
+                body = Encoding.UTF8.GetBytes("Not found");
+                status = "404 Not Found";
+                type = "text/plain; charset=utf-8";
+            }
+            var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
+                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+            var hb = Encoding.ASCII.GetBytes(head);
+            stream.Write(hb, 0, hb.Length);
+            stream.Write(body, 0, body.Length);
+            stream.Flush();
+            client.Dispose();
+        }
+        catch
+        {
+            client.Dispose();
+        }
+    }
+
+    private static string? ReadHeaders(NetworkStream stream)
+    {
+        var data = new List<byte>(1024);
+        var one = new byte[1];
+        while (data.Count < 16384)
+        {
+            int r = stream.Read(one, 0, 1);
+            if (r <= 0) return null;
+            data.Add(one[0]);
+            int n = data.Count;
+            if (n >= 4 && data[n - 4] == '\r' && data[n - 3] == '\n' && data[n - 2] == '\r' && data[n - 1] == '\n')
+                return Encoding.ASCII.GetString(data.ToArray(), 0, n - 4);
+        }
+        return null;
+    }
+
+    private static void WriteFrame(NetworkStream stream, byte[] payload)
+    {
+        int len = payload.Length;
+        byte[] frame;
+        int offset;
+        if (len < 126)
+        {
+            frame = new byte[2 + len];
+            frame[1] = (byte)len;
+            offset = 2;
+        }
+        else if (len < 65536)
+        {
+            frame = new byte[4 + len];
+            frame[1] = 126;
+            frame[2] = (byte)(len >> 8);
+            frame[3] = (byte)len;
+            offset = 4;
+        }
+        else
+        {
+            frame = new byte[10 + len];
+            frame[1] = 127;
+            for (int i = 0; i < 8; i++) frame[2 + i] = (byte)((long)len >> (8 * (7 - i)));
+            offset = 10;
+        }
+        frame[0] = 0x82; // FIN + binary
+        Buffer.BlockCopy(payload, 0, frame, offset, len);
+        stream.Write(frame, 0, frame.Length);
     }
 }
 
@@ -250,13 +537,13 @@ internal static class Usbmux
         }
         catch (SocketException)
         {
-            problem = "Не бачу службу Apple на ноутбуці. Встанови програму «Apple Devices» або iTunes з Microsoft Store.";
+            problem = "Не бачу службу Apple на ноутбуці.";
             return null;
         }
 
         if (deviceId == null)
         {
-            problem = "Айфон не знайдено. Підключи його кабелем і, якщо попросить, натисни «Довіряти» на айфоні.";
+            problem = "Айфон по кабелю не знайдено.";
             return null;
         }
 
@@ -278,7 +565,7 @@ internal static class Usbmux
             if (number != 0)
             {
                 client.Dispose();
-                problem = "Айфон бачу, але застосунок «Звук з ПК» на ньому не відкритий. Відкрий його.";
+                problem = "Застосунок «Звук з ПК» на айфоні не відкритий.";
                 return null;
             }
             client.ReceiveTimeout = 0;
@@ -344,9 +631,9 @@ internal static class Usbmux
     {
         var header = new byte[16];
         BitConverter.GetBytes(16 + payload.Length).CopyTo(header, 0);
-        BitConverter.GetBytes(1).CopyTo(header, 4);      // protocol version 1
-        BitConverter.GetBytes(8).CopyTo(header, 8);      // message type: plist
-        BitConverter.GetBytes(tag++).CopyTo(header, 12); // tag
+        BitConverter.GetBytes(1).CopyTo(header, 4);
+        BitConverter.GetBytes(8).CopyTo(header, 8);
+        BitConverter.GetBytes(tag++).CopyTo(header, 12);
         s.Write(header, 0, header.Length);
         s.Write(payload, 0, payload.Length);
     }
