@@ -99,7 +99,7 @@ internal static class AudioRouting
         if (!isCable) return all.FirstOrDefault(d => !IsCable(d));
         // Prefer the plain "CABLE Input" over "CABLE In 16ch".
         return all.FirstOrDefault(d => AudioNames.Of(d).StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
-               ?? all.FirstOrDefault(d => IsCable(d) && !AudioNames.Of(d).Contains("16ch", StringComparison.OrdinalIgnoreCase))
+               ?? all.FirstOrDefault(d => IsCable(d) && !AudioNames.Of(d).Replace(" ", "").Contains("16ch", StringComparison.OrdinalIgnoreCase))
                ?? all.FirstOrDefault(IsCable);
     }
 
