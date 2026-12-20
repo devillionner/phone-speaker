@@ -291,7 +291,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 if (canFs && !/iPhone|iPod/.test(navigator.userAgent)) document.body.classList.add('canfs');
 $('tip').textContent = isIOS
-  ? 'Порада: «Поділитися» → «На початковий екран» — з іконки сторінка відкривається на весь екран, без панелей Safari. Поверни телефон горизонтально.'
+  ? 'Порада: поверни телефон горизонтально — так картинка більша.'
   : 'Порада: смужка зліва відкриває меню, там є повний екран.';
 const isAndroid = /Android/i.test(navigator.userAgent);
 $('inst').innerHTML = isIOS
