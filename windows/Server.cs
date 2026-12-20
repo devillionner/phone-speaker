@@ -70,6 +70,21 @@ internal static class WebServer
             }
 
             var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?";
+
+            // Public, secret-free files for the home-screen shortcut (no key needed).
+            if (path == "/apple-touch-icon.png" || path == "/icon.png" || path == "/apple-touch-icon-precomposed.png")
+            {
+                SendBytes(stream, "200 OK", "image/png", HomeScreen.Icon);
+                client.Dispose();
+                return;
+            }
+            if (path == "/manifest.webmanifest")
+            {
+                SendText(stream, "200 OK", "application/manifest+json; charset=utf-8", HomeScreen.Manifest);
+                client.Dispose();
+                return;
+            }
+
             if (!Access.Allowed(query))
             {
                 // Without the key: only a tiny page that reuses a key saved on this phone, or asks to scan the QR code.
@@ -216,9 +231,11 @@ internal static class WebServer
         return sb.ToString();
     }
 
-    private static void SendText(NetworkStream stream, string status, string type, string text)
+    private static void SendText(NetworkStream stream, string status, string type, string text) =>
+        SendBytes(stream, status, type, Encoding.UTF8.GetBytes(text));
+
+    private static void SendBytes(NetworkStream stream, string status, string type, byte[] body)
     {
-        var body = Encoding.UTF8.GetBytes(text);
         var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
                    "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         var hb = Encoding.ASCII.GetBytes(head);

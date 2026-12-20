@@ -13,6 +13,8 @@ internal static class PlayerPage
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Екран з ПК">
 <title>Екран з ПК</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   html,body{margin:0;height:100%;background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif;
     overscroll-behavior:none;-webkit-text-size-adjust:100%}
@@ -39,8 +41,8 @@ internal static class PlayerPage
   body.hasapp #menu #mApp{display:flex}
   body.canfs #menu #mFs{display:flex}
   #appname{position:fixed;left:50%;transform:translateX(-50%);top:max(10px,env(safe-area-inset-top));z-index:3;display:none;
-    background:rgba(0,0,0,.7);color:#eee;font-size:14px;padding:6px 12px;border-radius:10px;max-width:70vw;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    background:rgba(0,0,0,.75);color:#eee;font-size:14px;padding:6px 12px;border-radius:10px;max-width:80vw;
+    text-align:center;line-height:1.35}
   body.on.showname #appname{display:block}
   body.panel #handle, body.panel #menu, body.panel #appname{display:none !important}
   h2{margin:8px 0 18px}
@@ -187,7 +189,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 if (canFs && !/iPhone|iPod/.test(navigator.userAgent)) document.body.classList.add('canfs');
 $('tip').textContent = isIOS
-  ? 'Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.'
+  ? 'Порада: «Поділитися» → «На початковий екран» — з іконки сторінка відкривається на весь екран, без панелей Safari. Поверни телефон горизонтально.'
   : 'Порада: смужка зліва відкриває меню, там є повний екран.';
 $('mFs').onclick = () => {
   closeMenu();
@@ -294,6 +296,14 @@ $('go').onclick = async () => {
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Екран з ПК', artist: 'PhoneSpeaker' }); } catch (e) {}
   }
   keepAwake();
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  if (isIOS && !standalone && showVideo()) {
+    const n = $('appname');
+    n.textContent = 'Без панелей Safari: «Поділитися» → «На початковий екран» і відкривай з іконки';
+    document.body.classList.add('showname');
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => document.body.classList.remove('showname'), 7000);
+  }
   // the edge "Back" swipe (Android, Safari) must not leave the stream: it toggles the menu instead
   try {
     history.pushState({ ps: 1 }, '');
