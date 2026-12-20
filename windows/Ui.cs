@@ -200,21 +200,25 @@ internal static class Theme
             Renderer = new MenuRenderer(),
             ShowImageMargin = false,
             Font = new Font(FontFamily, 10F),
-            Padding = new Padding(0, 4, 0, 4),
+            Padding = new Padding(0, 6, 0, 6),
+        };
+        m.Opening += (_, _) =>
+        {
+            int round = 2; // DWMWCP_ROUND
+            try { DwmSetWindowAttribute(m.Handle, 33, ref round, 4); } catch { /* older Windows */ }
         };
         return m;
     }
 }
 
-/// Main window: one glass card with the QR code, a status line and two buttons. Drawn by hand (Work OS style).
+/// Main window: one glass card with the QR code, a status line and two buttons. Drawn by hand in the Work OS style,
+/// with short expo-out animations (hover 140 ms, panels ≤ 300 ms) on opacity and position only.
 internal sealed class MainForm : Form
 {
-    private enum Hit { None, Hide, Copy, More, Url, Devices, ModalOk, ModalOutside }
+    private enum Hit { None, Hide, Copy, More, Url, Devices, ModalOk, ModalOutside, MenuLog, MenuRemove, MenuQuit, MenuOutside }
 
     private readonly NotifyIcon tray;
-    private readonly ContextMenuStrip moreMenu;
     private readonly ToolTip tip = new();
-    private Bitmap? noise;
     private Image? qrImage;
     private string url = "";
     private string stateText = "Запускаю…";
@@ -226,8 +230,20 @@ internal sealed class MainForm : Form
 
     // layout (pixels, already scaled)
     private float S = 1;
-    private RectangleF rTitle, rStatus, rCard, rTile, rCaption, rUrl, rDevices, rHint, rHide, rCopy, rMore, rModal, rModalOk;
-    private bool modal;
+    private RectangleF rTitle, rStatus, rCard, rTile, rCaption, rUrl, rDevices, rHint, rHide, rCopy, rMore;
+    private RectangleF rModal, rModalOk, rMenu, rMenuLog, rMenuRemove, rMenuQuit;
+
+    // animation state: every value eases towards its target (exponential = expo-out feel)
+    private readonly Dictionary<Hit, float> hoverAmt = new();
+    private float appearT, appearTarget = 1, modalT, modalTarget, menuT, menuTarget;
+    private readonly System.Windows.Forms.Timer animTimer = new() { Interval = 15 };
+    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    private double lastTick;
+    private float la = 1; // opacity of the layer being painted
+
+    private readonly Dictionary<(float, bool), Font> fonts = new();
+    private Bitmap? background;
+    private readonly Graphics measure = Graphics.FromImage(new Bitmap(1, 1));
 
     public event Action? UninstallRequested;
 
@@ -247,14 +263,8 @@ internal sealed class MainForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        measure.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         DoLayout();
-
-        moreMenu = Theme.MakeMenu();
-        moreMenu.Items.Add("Відкрити журнал", null, (_, _) => OpenLog());
-        var remove = new ToolStripMenuItem("Видалити з ПК…", null, (_, _) => UninstallRequested?.Invoke()) { Tag = "danger" };
-        moreMenu.Items.Add(remove);
-        moreMenu.Items.Add(new ToolStripSeparator());
-        moreMenu.Items.Add("Вийти", null, (_, _) => Close());
 
         var menu = Theme.MakeMenu();
         menu.Items.Add("Показати PhoneSpeaker", null, (_, _) => ShowFromTray());
@@ -263,6 +273,8 @@ internal sealed class MainForm : Form
         menu.Items.Add("Вийти", null, (_, _) => Close());
         tray = new NotifyIcon { Icon = AppIcon.Get(), Text = "PhoneSpeaker", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => ShowFromTray();
+
+        animTimer.Tick += (_, _) => StepAnimations();
 
         var timer = new System.Windows.Forms.Timer { Interval = 1000 };
         timer.Tick += (_, _) =>
@@ -274,10 +286,12 @@ internal sealed class MainForm : Form
         };
         timer.Start();
 
+        Shown += (_, _) => Appear();
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) HideToTray(); };
         FormClosing += (_, _) =>
         {
             timer.Stop();
+            animTimer.Stop();
             tray.Visible = false;
             ExitHooks.RunAll();
         };
@@ -296,23 +310,140 @@ internal sealed class MainForm : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        noise?.Dispose();
-        noise = null;
+        foreach (var f in fonts.Values) f.Dispose();
+        fonts.Clear();
         DoLayout();
         Invalidate();
     }
 
-    // ---------- fonts & text ----------
-    private Font F(float px, FontStyle style = FontStyle.Regular) => new(Theme.FontFamily, px * S, style, GraphicsUnit.Pixel);
-
-    private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl;
-
-    private float Measure(string text, float px, float width, FontStyle style = FontStyle.Regular)
+    protected override void OnClientSizeChanged(EventArgs e)
     {
-        using var f = F(px, style);
-        return TextRenderer.MeasureText(text, f, new Size((int)width, int.MaxValue), Wrap).Height;
+        base.OnClientSizeChanged(e);
+        background?.Dispose();
+        background = null;
     }
 
+    // ---------- animation ----------
+    private void Appear()
+    {
+        appearT = 0;
+        appearTarget = 1;
+        StartAnim();
+    }
+
+    private void StartAnim()
+    {
+        lastTick = clock.Elapsed.TotalMilliseconds;
+        if (!animTimer.Enabled) animTimer.Start();
+    }
+
+    private static bool Ease(ref float v, float target, double dt, double tau)
+    {
+        if (Math.Abs(target - v) < 0.004f) { bool changed = v != target; v = target; return changed; }
+        v += (float)((target - v) * (1 - Math.Exp(-dt / tau)));
+        return true;
+    }
+
+    private void StepAnimations()
+    {
+        double now = clock.Elapsed.TotalMilliseconds, dt = Math.Min(50, now - lastTick);
+        lastTick = now;
+        bool busy = false;
+        foreach (var key in hoverAmt.Keys.ToList())
+        {
+            float v = hoverAmt[key];
+            float target = hover == key ? 1 : 0;
+            if (Ease(ref v, target, dt, 40)) busy = true;
+            hoverAmt[key] = v;
+        }
+        busy |= Ease(ref appearT, appearTarget, dt, 85);
+        busy |= Ease(ref modalT, modalTarget, dt, modalTarget > 0 ? 65 : 40);
+        busy |= Ease(ref menuT, menuTarget, dt, menuTarget > 0 ? 50 : 35);
+        Invalidate();
+        if (!busy) animTimer.Stop();
+    }
+
+    private float Hov(Hit id) => hoverAmt.TryGetValue(id, out var v) ? v : 0;
+
+    private static Color Mix(Color a, Color b, float t) => Color.FromArgb(
+        (int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
+    private Color A(Color c) => Color.FromArgb(Math.Clamp((int)(c.A * la), 0, 255), c.R, c.G, c.B);
+
+    // ---------- fonts & text (GDI+ grayscale antialiasing, so text can fade) ----------
+    private static readonly string SemiFamily = PickSemi();
+    private static string PickSemi()
+    {
+        var names = System.Drawing.FontFamily.Families.Select(f => f.Name).ToHashSet();
+        foreach (var n in new[] { "Segoe UI Variable Display Semib", "Segoe UI Variable Display Semibold", "Segoe UI Semibold" })
+            if (names.Contains(n)) return n;
+        return "";
+    }
+
+    private Font F(float px, bool semi = false)
+    {
+        if (fonts.TryGetValue((px, semi), out var f)) return f;
+        f = semi && SemiFamily.Length > 0
+            ? new Font(SemiFamily, px * S, FontStyle.Regular, GraphicsUnit.Pixel)
+            : new Font(Theme.FontFamily, px * S, semi ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        return fonts[(px, semi)] = f;
+    }
+
+    private static readonly string IconFont =
+        System.Drawing.FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    private const string GlyphPhone = "\uE8EA", GlyphTablet = "\uE70A", GlyphTv = "\uE7F4", GlyphLaptop = "\uE7F8", GlyphChevron = "\uE76C";
+    private Font Glyphs(float px)
+    {
+        if (fonts.TryGetValue((-px, false), out var f)) return f;
+        return fonts[(-px, false)] = new Font(IconFont, px * S, FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
+    private static StringFormat Fmt(StringAlignment h, StringAlignment v, bool wrap, bool ellipsis)
+    {
+        var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = h, LineAlignment = v };
+        sf.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        if (!wrap) sf.FormatFlags |= StringFormatFlags.NoWrap;
+        sf.Trimming = ellipsis ? StringTrimming.EllipsisCharacter : StringTrimming.None;
+        return sf;
+    }
+
+    private void Txt(Graphics g, string s, Font f, RectangleF r, Color c,
+        StringAlignment h = StringAlignment.Near, StringAlignment v = StringAlignment.Near, bool wrap = false, bool ellipsis = false)
+    {
+        using var sf = Fmt(h, v, wrap, ellipsis);
+        using var b = new SolidBrush(A(c));
+        g.DrawString(s, f, b, r, sf);
+    }
+
+    private float MeasureH(string text, Font f, float width)
+    {
+        using var sf = Fmt(StringAlignment.Near, StringAlignment.Near, true, false);
+        return measure.MeasureString(text, f, (int)width, sf).Height;
+    }
+
+    private float MeasureW(string text, Font f)
+    {
+        using var sf = Fmt(StringAlignment.Near, StringAlignment.Near, false, false);
+        return measure.MeasureString(text, f, int.MaxValue, sf).Width;
+    }
+
+    private void Fill(Graphics g, GraphicsPath p, Color c) { using var b = new SolidBrush(A(c)); g.FillPath(b, p); }
+    private void Stroke(Graphics g, GraphicsPath p, Color c) { using var pen = new Pen(A(c), Math.Max(1, S * 0.75f)); g.DrawPath(pen, p); }
+
+    private void Shadow(Graphics g, RectangleF r, float radius, float strength)
+    {
+        for (int i = 1; i <= 6; i++)
+        {
+            var sr = r;
+            sr.Inflate(i * 2.5f * S, i * 2.5f * S);
+            sr.Offset(0, (6 + i) * S);
+            using var p = Theme.Round(sr, radius + i * 2.5f * S);
+            using var b = new SolidBrush(Color.FromArgb((int)(16 * strength), 0, 0, 0));
+            g.FillPath(b, p);
+        }
+    }
+
+    // ---------- texts ----------
     private (string text, Color dot) Status()
     {
         if (error) return (stateText.TrimStart('❌', '✅', ' '), Theme.Hot);
@@ -326,11 +457,7 @@ internal sealed class MainForm : Form
         };
     }
 
-    private static readonly string IconFont =
-        System.Drawing.FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-    private const string GlyphPhone = "\uE8EA", GlyphTablet = "\uE70A", GlyphTv = "\uE7F4", GlyphLaptop = "\uE7F8", GlyphChevron = "\uE76C";
-    private Font Glyphs(float px) => new(IconFont, px * S, FontStyle.Regular, GraphicsUnit.Pixel);
-
+    private const string Hint = "Перетягни вікно за правий край екрана — воно з'явиться на телефоні разом зі звуком.";
     private static readonly string[] ModalText =
     {
         "Підходить будь-який пристрій із браузером: Android, iPad, телевізор, інший комп'ютер.",
@@ -338,27 +465,25 @@ internal sealed class MainForm : Form
         "Пристрій має бути в тій самій Wi‑Fi мережі, що й цей ноутбук.",
     };
 
-    private const string Hint = "Перетягни вікно за правий край екрана — воно з'явиться на телефоні разом зі звуком.";
-
+    // ---------- layout ----------
     private void DoLayout()
     {
         S = DeviceDpi / 96f;
         float pad = 24 * S, w = W * S, inner = w - 2 * pad;
         float y = 22 * S;
-        rTitle = new RectangleF(pad, y, inner - 40 * S, 28 * S);
-        rMore = new RectangleF(w - pad - 32 * S, y - 2 * S, 32 * S, 32 * S);
-        y += 34 * S;
+        rTitle = new RectangleF(pad, y, inner - 44 * S, 28 * S);
+        rMore = new RectangleF(w - pad - 32 * S, y - 1 * S, 32 * S, 32 * S);
+        y += 36 * S;
 
-        float statusH = Math.Max(18 * S, Measure(Status().text, 13.5f, inner - 18 * S));
+        float statusH = Math.Max(18 * S, MeasureH(Status().text, F(13.5f), inner - 18 * S));
         rStatus = new RectangleF(pad, y, inner, statusH);
         y += statusH + 18 * S;
 
-        float tile = 232 * S, cardPad = 22 * S;
-        float cardTop = y;
+        float tile = 232 * S, cardPad = 22 * S, cardTop = y;
         rTile = new RectangleF((w - tile) / 2, cardTop + cardPad, tile, tile);
         float cy = rTile.Bottom + 18 * S;
         rCaption = new RectangleF(pad + cardPad, cy, inner - 2 * cardPad, 20 * S);
-        cy += 24 * S;
+        cy += 25 * S;
         rUrl = new RectangleF(pad + cardPad, cy, inner - 2 * cardPad, 16 * S);
         cy += 16 * S + cardPad;
         rCard = new RectangleF(pad, cardTop, inner, cy - cardTop);
@@ -367,32 +492,60 @@ internal sealed class MainForm : Form
         rDevices = new RectangleF(pad, y, inner, 58 * S);
         y = rDevices.Bottom + 16 * S;
 
-        float hintH = Measure(Hint, 12.5f, inner);
+        float hintH = MeasureH(Hint, F(12.5f), inner);
         rHint = new RectangleF(pad, y, inner, hintH);
         y += hintH + 20 * S;
 
-        float gap = 10 * S, bw = (inner - gap) / 2, bh = 42 * S;
-        rHide = new RectangleF(pad, y, bw, bh);
-        rCopy = new RectangleF(pad + bw + gap, y, bw, bh);
+        // pill widths follow their labels, so the longer one never touches its edges
+        float gap = 10 * S, bh = 42 * S;
+        float hideW = MeasureW("Сховати в трей", F(13.5f, true)) + 44 * S;
+        float copyMin = MeasureW("Скопіювати посилання", F(13.5f, true)) + 44 * S;
+        if (inner - gap - hideW < copyMin) hideW = Math.Max(inner - gap - copyMin, (inner - gap) / 2.6f);
+        rHide = new RectangleF(pad, y, hideW, bh);
+        rCopy = new RectangleF(pad + hideW + gap, y, inner - hideW - gap, bh);
         y += bh + 24 * S;
+
+        // ⋯ menu, under the button, right-aligned
+        float mw = 224 * S, ih = 38 * S, mp = 6 * S, sep = 11 * S;
+        rMenu = new RectangleF(rMore.Right - mw, rMore.Bottom + 8 * S, mw, mp * 2 + ih * 3 + sep);
+        rMenuLog = new RectangleF(rMenu.X + mp, rMenu.Y + mp, mw - 2 * mp, ih);
+        rMenuRemove = new RectangleF(rMenuLog.X, rMenuLog.Bottom, rMenuLog.Width, ih);
+        rMenuQuit = new RectangleF(rMenuLog.X, rMenuRemove.Bottom + sep, rMenuLog.Width, ih);
 
         var size = new Size((int)Math.Ceiling(w), (int)Math.Ceiling(y));
         if (ClientSize != size) ClientSize = size;
+
+        // help dialog
+        float mpad = 22 * S, mwid = ClientSize.Width - 2 * 24 * S, minner = mwid - 2 * mpad;
+        float h = mpad + 26 * S + 14 * S + 28 * S + 14 * S;
+        foreach (var t in ModalText) h += MeasureH(t, F(13), minner) + 10 * S;
+        h += 8 * S + 42 * S + mpad;
+        rModal = new RectangleF(24 * S, (ClientSize.Height - h) / 2, mwid, h);
+        rModalOk = new RectangleF(rModal.X + mpad, rModal.Bottom - mpad - 42 * S, minner, 42 * S);
     }
 
     // ---------- painting ----------
-    private Bitmap Noise()
+    private Bitmap Background()
     {
-        if (noise != null) return noise;
+        if (background != null && background.Size == ClientSize) return background;
+        background?.Dispose();
+        int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
+        background = new Bitmap(w, h);
+        using var g = Graphics.FromImage(background);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Field);
+        // «Аврора»: синє світло в темряві
+        Glow(g, new RectangleF(-0.55f * w, -0.45f * h, 1.7f * w, 1.0f * h), Color.FromArgb(105, 38, 78, 255));
+        Glow(g, new RectangleF(0.35f * w, 0.55f * h, 1.1f * w, 0.8f * h), Color.FromArgb(38, 70, 120, 255));
+        // зерно
         var rnd = new Random(7);
-        noise = new Bitmap(160, 160);
+        using var noise = new Bitmap(160, 160);
         for (int x = 0; x < 160; x++)
             for (int y = 0; y < 160; y++)
-            {
-                int v = rnd.Next(256);
-                noise.SetPixel(x, y, v > 128 ? Color.FromArgb(rnd.Next(4, 13), 255, 255, 255) : Color.FromArgb(rnd.Next(4, 16), 0, 0, 0));
-            }
-        return noise;
+                noise.SetPixel(x, y, rnd.Next(2) == 0 ? Color.FromArgb(rnd.Next(4, 13), 255, 255, 255) : Color.FromArgb(rnd.Next(4, 16), 0, 0, 0));
+        using var tb = new TextureBrush(noise);
+        g.FillRectangle(tb, 0, 0, w, h);
+        return background;
     }
 
     private static void Glow(Graphics g, RectangleF r, Color c)
@@ -410,197 +563,215 @@ internal sealed class MainForm : Form
 
     private void Pill(Graphics g, RectangleF r, string text, bool primary, Hit id)
     {
-        bool hot = hover == id, down = pressed == id && hot;
-        if (down) r.Inflate(-1.5f * S, -1.5f * S);
+        float h = Hov(id);
+        if (pressed == id && hover == id) r.Inflate(-r.Width * 0.0075f, -r.Height * 0.0075f - 0.5f * S); // scale ≈ 0.985
         using var path = Theme.Round(r, r.Height / 2);
         if (primary)
         {
-            using var b = new SolidBrush(hot ? Color.White : Theme.Action);
-            g.FillPath(b, path);
+            Fill(g, path, Mix(Theme.Action, Color.White, h));
         }
         else
         {
-            using var b = new SolidBrush(hot ? Color.FromArgb(28, 255, 255, 255) : Theme.Raised);
-            g.FillPath(b, path);
-            using var pen = new Pen(hot ? Theme.LineStrong : Theme.Line, 1);
-            g.DrawPath(pen, path);
+            Fill(g, path, Mix(Color.FromArgb(16, 255, 255, 255), Color.FromArgb(30, 255, 255, 255), h));
+            Stroke(g, path, Mix(Theme.Line, Theme.LineStrong, h));
         }
-        using var f = F(13.5f, FontStyle.Bold);
-        TextRenderer.DrawText(g, text, f, Rectangle.Round(r), primary ? Theme.ActionInk : Theme.Text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        Txt(g, text, F(13.5f, true), r, primary ? Theme.ActionInk : Theme.Text, StringAlignment.Center, StringAlignment.Center, false, true);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.DrawImageUnscaled(Background(), 0, 0);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Theme.Field);
-        float w = ClientSize.Width, h = ClientSize.Height;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-        // «Аврора»: синє світло в темряві + зерно
-        Glow(g, new RectangleF(-0.55f * w, -0.45f * h, 1.7f * w, 1.0f * h), Color.FromArgb(105, 38, 78, 255));
-        Glow(g, new RectangleF(0.35f * w, 0.55f * h, 1.1f * w, 0.8f * h), Color.FromArgb(38, 70, 120, 255));
-        using (var tb = new TextureBrush(Noise())) g.FillRectangle(tb, 0, 0, w, h);
+        la = appearT;
+        g.TranslateTransform(0, (1 - appearT) * 10 * S);
+        PaintBase(g);
+        g.ResetTransform();
 
-        // title + ⋯
-        using (var f = F(20, FontStyle.Bold))
-            TextRenderer.DrawText(g, "PhoneSpeaker", f, Point.Round(rTitle.Location), Theme.Text, TextFormatFlags.NoPadding);
-        using (var f = F(20, FontStyle.Bold))
-        {
-            var tw = TextRenderer.MeasureText(g, "PhoneSpeaker", f, Size.Empty, TextFormatFlags.NoPadding).Width;
-            using var fv = F(12);
-            TextRenderer.DrawText(g, Updater.CurrentVersion, fv, new Point((int)(rTitle.X + tw + 8 * S), (int)(rTitle.Y + 8 * S)), Theme.Dim, TextFormatFlags.NoPadding);
-        }
+        if (modalT > 0.002f) PaintModal(g);
+        if (menuT > 0.002f) PaintMenu(g);
+        la = 1;
+    }
+
+    private void PaintBase(Graphics g)
+    {
+        // title, version, ⋯
+        var fTitle = F(20, true);
+        Txt(g, "PhoneSpeaker", fTitle, rTitle, Theme.Text);
+        float tw = MeasureW("PhoneSpeaker", fTitle);
+        Txt(g, Updater.CurrentVersion, F(12), new RectangleF(rTitle.X + tw + 8 * S, rTitle.Y + 8 * S, 80 * S, 16 * S), Theme.Dim);
+
+        float hm = Math.Max(Hov(Hit.More), menuT);
         using (var path = Theme.Round(rMore, rMore.Height / 2))
         {
-            using var b = new SolidBrush(hover == Hit.More ? Color.FromArgb(28, 255, 255, 255) : Theme.Raised);
-            g.FillPath(b, path);
-            using var pen = new Pen(hover == Hit.More ? Theme.LineStrong : Theme.Line);
-            g.DrawPath(pen, path);
-            using var dot = new SolidBrush(Theme.Text);
+            Fill(g, path, Mix(Color.FromArgb(16, 255, 255, 255), Color.FromArgb(32, 255, 255, 255), hm));
+            Stroke(g, path, Mix(Theme.Line, Theme.LineStrong, hm));
+        }
+        using (var dot = new SolidBrush(A(Theme.Text)))
+        {
             float cx = rMore.X + rMore.Width / 2, cyy = rMore.Y + rMore.Height / 2, rr = 1.6f * S;
             for (int i = -1; i <= 1; i++) g.FillEllipse(dot, cx + i * 5 * S - rr, cyy - rr, 2 * rr, 2 * rr);
         }
 
-        // status: coloured dot + text
+        // status
         var (stText, dotColor) = Status();
-        using (var b = new SolidBrush(dotColor))
-            g.FillEllipse(b, rStatus.X, rStatus.Y + 6 * S, 8 * S, 8 * S);
-        using (var f = F(13.5f))
-            TextRenderer.DrawText(g, stText, f, Rectangle.Round(new RectangleF(rStatus.X + 18 * S, rStatus.Y, rStatus.Width - 18 * S, rStatus.Height + 4 * S)),
-                error ? Color.FromArgb(255, 160, 140) : Theme.Ink2, Wrap);
+        using (var b = new SolidBrush(A(dotColor)))
+            g.FillEllipse(b, rStatus.X, rStatus.Y + 5.5f * S, 8 * S, 8 * S);
+        Txt(g, stText, F(13.5f), new RectangleF(rStatus.X + 18 * S, rStatus.Y, rStatus.Width - 18 * S, rStatus.Height + 4 * S),
+            error ? Color.FromArgb(255, 160, 140) : Theme.Ink2, wrap: true);
 
         // glass card
         using (var path = Theme.Round(rCard, 24 * S))
         {
-            using var b = new SolidBrush(Theme.Glass);
-            g.FillPath(b, path);
-            using var pen = new Pen(Theme.Line);
-            g.DrawPath(pen, path);
+            Fill(g, path, Theme.Glass);
+            Stroke(g, path, Theme.Line);
         }
-        using (var pen = new Pen(Color.FromArgb(14, 255, 255, 255)))
-            g.DrawLine(pen, rCard.X + 24 * S, rCard.Y + 1, rCard.Right - 24 * S, rCard.Y + 1);   // top highlight
+        using (var pen = new Pen(A(Color.FromArgb(14, 255, 255, 255))))
+            g.DrawLine(pen, rCard.X + 24 * S, rCard.Y + 1, rCard.Right - 24 * S, rCard.Y + 1);
 
         // QR tile
         using (var path = Theme.Round(rTile, 16 * S))
         {
             if (qrImage != null)
             {
-                using var b = new SolidBrush(Color.White);
-                g.FillPath(b, path);
+                Fill(g, path, Color.White);
                 var st = g.Save();
                 g.SetClip(path);
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(qrImage, rTile);
+                if (la >= 0.999f) g.DrawImage(qrImage, rTile);
+                else
+                {
+                    using var ia = new System.Drawing.Imaging.ImageAttributes();
+                    ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = la });
+                    g.DrawImage(qrImage, Rectangle.Round(rTile), 0, 0, qrImage.Width, qrImage.Height, GraphicsUnit.Pixel, ia);
+                }
                 g.Restore(st);
             }
             else
             {
-                using var b = new SolidBrush(Color.FromArgb(9, 255, 255, 255));
-                g.FillPath(b, path);
-                using var pen = new Pen(Theme.Line) { DashStyle = DashStyle.Dash };
+                Fill(g, path, Color.FromArgb(9, 255, 255, 255));
+                using var pen = new Pen(A(Theme.Line)) { DashStyle = DashStyle.Dash };
                 g.DrawPath(pen, path);
-                using var f = F(13);
-                TextRenderer.DrawText(g, error ? "QR-коду немає" : "Готую QR-код…", f, Rectangle.Round(rTile), Theme.Dim,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Txt(g, error ? "QR-коду немає" : "Готую QR-код…", F(13), rTile, Theme.Dim, StringAlignment.Center, StringAlignment.Center);
             }
         }
 
-        using (var f = F(15, FontStyle.Bold))
-            TextRenderer.DrawText(g, "Відскануй камерою телефона", f, Rectangle.Round(rCaption), Theme.Text,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-        string urlText = copiedAt != DateTime.MinValue ? "Посилання скопійовано ✓" : url.Length > 0 ? url : "";
-        using (var f = F(12))
-            TextRenderer.DrawText(g, urlText, f, Rectangle.Round(rUrl),
-                copiedAt != DateTime.MinValue ? Theme.Ok : hover == Hit.Url ? Theme.Ink2 : Theme.Dim,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        Txt(g, "Відскануй камерою телефона", F(15, true), rCaption, Theme.Text, StringAlignment.Center);
+        bool copied = copiedAt != DateTime.MinValue;
+        Txt(g, copied ? "Посилання скопійовано" : url, F(12), rUrl,
+            copied ? Theme.Ok : Mix(Theme.Dim, Theme.Ink2, Hov(Hit.Url)), StringAlignment.Center, ellipsis: true);
 
-        // «Підключити інший пристрій» — row that opens the help
+        // «Підключити інший пристрій»
+        float hd = Hov(Hit.Devices);
         using (var path = Theme.Round(rDevices, 16 * S))
         {
-            bool hot = hover == Hit.Devices && !modal;
-            using var b = new SolidBrush(hot ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(15, 255, 255, 255));
-            g.FillPath(b, path);
-            using var pen = new Pen(hot ? Theme.LineStrong : Color.FromArgb(30, 255, 255, 255));
-            g.DrawPath(pen, path);
-            var circle = new RectangleF(rDevices.X + 14 * S, rDevices.Y + (rDevices.Height - 32 * S) / 2, 32 * S, 32 * S);
-            using var cb = new SolidBrush(Color.FromArgb(20, 255, 255, 255));
-            g.FillEllipse(cb, circle);
-            using (var fi = Glyphs(16))
-                TextRenderer.DrawText(g, GlyphTv, fi, Rectangle.Round(circle), Theme.Text,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            float tx = circle.Right + 12 * S, tw2 = rDevices.Right - 36 * S - tx;
-            using (var f1 = F(13.5f, FontStyle.Bold))
-                TextRenderer.DrawText(g, "Підключити інший пристрій", f1, Rectangle.Round(new RectangleF(tx, rDevices.Y + 11 * S, tw2, 20 * S)), Theme.Text,
-                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-            using (var f2 = F(11.5f))
-                TextRenderer.DrawText(g, "Телевізор, ноутбук, планшет", f2, Rectangle.Round(new RectangleF(tx, rDevices.Y + 31 * S, tw2, 18 * S)), Theme.Dim,
-                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-            using (var fc = Glyphs(12))
-                TextRenderer.DrawText(g, GlyphChevron, fc, Rectangle.Round(new RectangleF(rDevices.Right - 34 * S, rDevices.Y, 22 * S, rDevices.Height)),
-                    hot ? Theme.Text : Theme.Ink2, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            Fill(g, path, Mix(Color.FromArgb(14, 255, 255, 255), Color.FromArgb(26, 255, 255, 255), hd));
+            Stroke(g, path, Mix(Color.FromArgb(28, 255, 255, 255), Theme.LineStrong, hd));
         }
+        var circle = new RectangleF(rDevices.X + 14 * S, rDevices.Y + (rDevices.Height - 32 * S) / 2, 32 * S, 32 * S);
+        using (var cb = new SolidBrush(A(Color.FromArgb(20, 255, 255, 255)))) g.FillEllipse(cb, circle);
+        Txt(g, GlyphTv, Glyphs(16), circle, Theme.Text, StringAlignment.Center, StringAlignment.Center);
+        float tx = circle.Right + 12 * S, twd = rDevices.Right - 40 * S - tx;
+        Txt(g, "Підключити інший пристрій", F(13.5f, true), new RectangleF(tx, rDevices.Y + 11 * S, twd, 20 * S), Theme.Text, ellipsis: true);
+        Txt(g, "Телевізор, ноутбук, планшет", F(11.5f), new RectangleF(tx, rDevices.Y + 31 * S, twd, 18 * S), Theme.Dim, ellipsis: true);
+        Txt(g, GlyphChevron, Glyphs(12), new RectangleF(rDevices.Right - 34 * S + hd * 2 * S, rDevices.Y, 22 * S, rDevices.Height),
+            Mix(Theme.Ink2, Theme.Text, hd), StringAlignment.Center, StringAlignment.Center);
 
-        using (var f = F(12.5f))
-            TextRenderer.DrawText(g, Hint, f, Rectangle.Round(new RectangleF(rHint.X, rHint.Y, rHint.Width, rHint.Height + 4 * S)), Theme.Dim, Wrap);
+        Txt(g, Hint, F(12.5f), new RectangleF(rHint.X, rHint.Y, rHint.Width, rHint.Height + 4 * S), Theme.Dim, wrap: true);
 
         Pill(g, rHide, "Сховати в трей", true, Hit.Hide);
-        Pill(g, rCopy, copiedAt != DateTime.MinValue ? "Скопійовано ✓" : "Скопіювати посилання", false, Hit.Copy);
-
-        if (modal) PaintModal(g);
+        Pill(g, rCopy, copied ? "Скопійовано" : "Скопіювати посилання", false, Hit.Copy);
     }
 
     private void PaintModal(Graphics g)
     {
-        using (var scrim = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
+        float t = modalT;
+        la = 1;
+        using (var scrim = new SolidBrush(Color.FromArgb((int)(165 * t), 0, 0, 0)))
             g.FillRectangle(scrim, ClientRectangle);
 
-        float pad = 22 * S, w = ClientSize.Width - 2 * 24 * S, inner = w - 2 * pad;
-        float h = pad + 24 * S + 14 * S + 30 * S + 12 * S;
-        foreach (var t in ModalText) h += Measure(t, 13, inner) + 10 * S;
-        h += 8 * S + 42 * S + pad;
-        rModal = new RectangleF(24 * S, (ClientSize.Height - h) / 2, w, h);
+        la = t;
+        float scale = 0.96f + 0.04f * t;
+        var c = new PointF(rModal.X + rModal.Width / 2, rModal.Y + rModal.Height / 2);
+        g.TranslateTransform(c.X, c.Y + (1 - t) * 14 * S);
+        g.ScaleTransform(scale, scale);
+        g.TranslateTransform(-c.X, -c.Y);
 
+        Shadow(g, rModal, 24 * S, t);
         using (var path = Theme.Round(rModal, 24 * S))
         {
-            using var b = new SolidBrush(Color.FromArgb(246, 20, 21, 25));
-            g.FillPath(b, path);
-            using var pen = new Pen(Theme.LineStrong);
-            g.DrawPath(pen, path);
+            Fill(g, path, Color.FromArgb(255, 20, 21, 25));
+            Stroke(g, path, Theme.LineStrong);
         }
-        float x = rModal.X + pad, y = rModal.Y + pad;
-        using (var ft = F(17, FontStyle.Bold))
-            TextRenderer.DrawText(g, "Інші пристрої", ft, new Point((int)x, (int)y), Theme.Text, TextFormatFlags.NoPadding);
-        y += 24 * S + 14 * S;
-        using (var fi = Glyphs(22))
+        float mpad = 22 * S, x = rModal.X + mpad, y = rModal.Y + mpad, inner = rModal.Width - 2 * mpad;
+        Txt(g, "Інші пристрої", F(17, true), new RectangleF(x, y, inner, 26 * S), Theme.Text);
+        y += 26 * S + 14 * S;
+        float ix = x;
+        foreach (var glyph in new[] { GlyphPhone, GlyphTablet, GlyphTv, GlyphLaptop })
         {
-            float ix = x;
-            foreach (var glyph in new[] { GlyphPhone, GlyphTablet, GlyphTv, GlyphLaptop })
-            {
-                TextRenderer.DrawText(g, glyph, fi, new Point((int)ix, (int)y), Color.FromArgb(214, 214, 211), TextFormatFlags.NoPadding);
-                ix += 36 * S;
-            }
+            Txt(g, glyph, Glyphs(22), new RectangleF(ix, y, 30 * S, 28 * S), Color.FromArgb(214, 214, 211), StringAlignment.Near, StringAlignment.Center);
+            ix += 38 * S;
         }
-        y += 30 * S + 12 * S;
-        using (var fb = F(13))
+        y += 28 * S + 14 * S;
+        foreach (var text in ModalText)
         {
-            foreach (var t in ModalText)
-            {
-                float th = Measure(t, 13, inner);
-                TextRenderer.DrawText(g, t, fb, Rectangle.Round(new RectangleF(x, y, inner, th + 4 * S)), Theme.Ink2, Wrap);
-                y += th + 10 * S;
-            }
+            float th = MeasureH(text, F(13), inner);
+            Txt(g, text, F(13), new RectangleF(x, y, inner, th + 4 * S), Theme.Ink2, wrap: true);
+            y += th + 10 * S;
         }
-        y += 8 * S;
-        rModalOk = new RectangleF(x, y, inner, 42 * S);
         Pill(g, rModalOk, "Зрозуміло", true, Hit.ModalOk);
+        g.ResetTransform();
     }
 
-    // ---------- mouse ----------
+    private void PaintMenu(Graphics g)
+    {
+        float t = menuT;
+        la = t;
+        g.TranslateTransform(0, -(1 - t) * 8 * S);
+        Shadow(g, rMenu, 16 * S, t * 0.8f);
+        using (var path = Theme.Round(rMenu, 16 * S))
+        {
+            Fill(g, path, Color.FromArgb(255, 20, 21, 25));
+            Stroke(g, path, Theme.LineStrong);
+        }
+        MenuItem(g, rMenuLog, "Відкрити журнал", Hit.MenuLog, Theme.Text);
+        MenuItem(g, rMenuRemove, "Видалити з ПК…", Hit.MenuRemove, Color.FromArgb(255, 138, 110));
+        using (var pen = new Pen(A(Theme.Line)))
+        {
+            float sy = (rMenuRemove.Bottom + rMenuQuit.Top) / 2;
+            g.DrawLine(pen, rMenu.X + 14 * S, sy, rMenu.Right - 14 * S, sy);
+        }
+        MenuItem(g, rMenuQuit, "Вийти", Hit.MenuQuit, Theme.Text);
+        g.ResetTransform();
+    }
+
+    private void MenuItem(Graphics g, RectangleF r, string text, Hit id, Color color)
+    {
+        float h = Hov(id);
+        if (h > 0.01f)
+        {
+            using var path = Theme.Round(r, 10 * S);
+            Fill(g, path, Color.FromArgb((int)(20 * h), 255, 255, 255));
+        }
+        Txt(g, text, F(13.5f), new RectangleF(r.X + 12 * S, r.Y, r.Width - 24 * S, r.Height), color, StringAlignment.Near, StringAlignment.Center);
+    }
+
+    // ---------- mouse & keys ----------
     private Hit HitTest(Point p)
     {
-        if (modal) return rModalOk.Contains(p) ? Hit.ModalOk : rModal.Contains(p) ? Hit.None : Hit.ModalOutside;
+        if (menuTarget > 0)
+        {
+            if (rMenuLog.Contains(p)) return Hit.MenuLog;
+            if (rMenuRemove.Contains(p)) return Hit.MenuRemove;
+            if (rMenuQuit.Contains(p)) return Hit.MenuQuit;
+            if (rMore.Contains(p)) return Hit.More;
+            return rMenu.Contains(p) ? Hit.None : Hit.MenuOutside;
+        }
+        if (modalTarget > 0) return rModalOk.Contains(p) ? Hit.ModalOk : rModal.Contains(p) ? Hit.None : Hit.ModalOutside;
         if (rDevices.Contains(p)) return Hit.Devices;
         if (rHide.Contains(p)) return Hit.Hide;
         if (rCopy.Contains(p) && url.Length > 0) return Hit.Copy;
@@ -609,29 +780,30 @@ internal sealed class MainForm : Form
         return Hit.None;
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    private void SetHover(Hit h)
     {
-        base.OnMouseMove(e);
-        var h = HitTest(e.Location);
         if (h == hover) return;
         hover = h;
-        Cursor = h == Hit.None || h == Hit.ModalOutside ? Cursors.Default : Cursors.Hand;
+        if (h != Hit.None && !hoverAmt.ContainsKey(h)) hoverAmt[h] = 0;
+        Cursor = h is Hit.None or Hit.ModalOutside or Hit.MenuOutside ? Cursors.Default : Cursors.Hand;
         tip.SetToolTip(this, h switch
         {
             Hit.Url => "Натисни, щоб скопіювати. Посилання містить секретний ключ — не пересилай його стороннім.",
-            Hit.More => "Журнал, видалення, вихід",
             _ => "",
         });
-        Invalidate();
+        StartAnim();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        SetHover(HitTest(e.Location));
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (hover == Hit.None) return;
-        hover = Hit.None;
-        Cursor = Cursors.Default;
-        Invalidate();
+        SetHover(Hit.None);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -652,28 +824,31 @@ internal sealed class MainForm : Form
         switch (was)
         {
             case Hit.Hide: HideToTray(); break;
-            case Hit.Devices: modal = true; hover = Hit.None; Invalidate(); break;
-            case Hit.ModalOk:
-            case Hit.ModalOutside: CloseModal(); break;
             case Hit.Copy:
             case Hit.Url: CopyLink(); break;
-            case Hit.More:
-                moreMenu.Show(this, new Point((int)rMore.Right, (int)(rMore.Bottom + 6 * S)), ToolStripDropDownDirection.BelowLeft);
-                break;
+            case Hit.Devices: SetLayer(modal: true); break;
+            case Hit.ModalOk:
+            case Hit.ModalOutside: SetLayer(modal: false); break;
+            case Hit.More: SetLayer(menu: menuTarget == 0); break;
+            case Hit.MenuOutside: SetLayer(menu: false); break;
+            case Hit.MenuLog: SetLayer(menu: false); OpenLog(); break;
+            case Hit.MenuRemove: SetLayer(menu: false); UninstallRequested?.Invoke(); break;
+            case Hit.MenuQuit: SetLayer(menu: false); Close(); break;
         }
     }
 
-    private void CloseModal()
+    private void SetLayer(bool? modal = null, bool? menu = null)
     {
-        modal = false;
-        hover = HitTest(PointToClient(MousePosition));
-        Cursor = hover == Hit.None ? Cursors.Default : Cursors.Hand;
-        Invalidate();
+        if (modal.HasValue) modalTarget = modal.Value ? 1 : 0;
+        if (menu.HasValue) menuTarget = menu.Value ? 1 : 0;
+        SetHover(HitTest(PointToClient(MousePosition)));
+        StartAnim();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (modal && (keyData == Keys.Escape || keyData == Keys.Enter)) { CloseModal(); return true; }
+        if (menuTarget > 0 && keyData == Keys.Escape) { SetLayer(menu: false); return true; }
+        if (modalTarget > 0 && (keyData == Keys.Escape || keyData == Keys.Enter)) { SetLayer(modal: false); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -693,6 +868,7 @@ internal sealed class MainForm : Form
     public void HideToTray()
     {
         IsHiddenInTray = true;
+        modalTarget = modalT = menuTarget = menuT = 0;
         Hide();
         if (!trayHintShown)
         {
@@ -707,6 +883,7 @@ internal sealed class MainForm : Form
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+        Appear();
     }
 
     private void Ui(Action a)
@@ -737,7 +914,7 @@ internal sealed class MainForm : Form
         Invalidate();
     });
 
-    /// The full log lives in a file now (⋯ → «Відкрити журнал»).
+    /// The full log lives in a file (⋯ → «Відкрити журнал»).
     public void AppendLog(string line) { }
 
     public void Notify(string title, string text) => Ui(() => tray.ShowBalloonTip(3000, title, text, ToolTipIcon.Info));
