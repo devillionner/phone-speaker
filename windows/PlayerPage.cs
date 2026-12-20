@@ -62,6 +62,7 @@ internal static class PlayerPage
   h2{margin:8px 0 18px}
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
+  .hint{font-size:12px;color:#777;margin:-2px 0 6px}
   select{width:100%;font-size:17px;padding:12px 40px 12px 14px;border-radius:12px;border:1px solid #444;background:#1e1e1e;color:#eee;
     -webkit-appearance:none;appearance:none;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23aaa' stroke-width='2' fill='none'/%3E%3C/svg%3E");
@@ -149,6 +150,7 @@ internal static class PlayerPage
 
   <div class="row" id="sync">
     <div class="lbl">Синхронізація: авто (<span id="auto">—</span>), підправити: <b id="dv">0</b> мс</div>
+    <div class="hint">Звук відстає — тягни вліво, звук поспішає — вправо.</div>
     <input type="range" id="d" min="-300" max="300" step="10" value="0">
   </div>
 
@@ -193,7 +195,7 @@ const RATE = 48000;
 
 let ctx, master, dest, ws, vws, started = false, sound = 'phone', codec = 'jpeg', h264Failed = false;
 let playHead = 0, lastMsg = 0, lastFrame = 0, frames = 0;
-let autoDelay = 150, audioLag = null, videoLag = null;   // ms; lags include an unknown clock offset that cancels out
+let autoDelay = 150, videoDelay = 0, audioLag = null, videoLag = null;   // ms; lags include an unknown clock offset that cancels out
 
 const d = $('d'), dv = $('dv'), st = $('st'), out = $('out'), show = $('show'), q = $('q'), touch = $('touch');
 const sp = $('sp'), sl = $('sl'), cv = $('v'), g = cv.getContext('2d');
@@ -401,7 +403,7 @@ function play(ab) {
   const s = new Int16Array(ab, 8), n = s.length >> 1;
   if (!n) return;
   const now = ctx.currentTime;
-  const target = Math.max(0.03, (autoDelay + Number(d.value)) / 1000);
+  const target = Math.max(0.03, (autoDelay + manualAudio()) / 1000);
   if (playHead < now + 0.005 || playHead - now < target - 0.04) playHead = now + target;   // start, underrun or delay raised
   else if (playHead - now > target + 0.08) return;                                         // too far behind or delay lowered: drop
   const b = ctx.createBuffer(2, n, RATE), L = b.getChannelData(0), R = b.getChannelData(1);
@@ -411,7 +413,7 @@ function play(ab) {
   src.connect(master);
   src.start(playHead);
   const heard = performance.now() + (playHead - now + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000;
-  const lag = heard - ts;
+  const lag = heard - ts - manualAudio();
   audioLag = audioLag == null ? lag : audioLag * 0.95 + lag * 0.05;
   playHead += n / RATE;
 }
@@ -466,8 +468,10 @@ function frame(ab) {
   else h264(data, type === 2, ts);
 }
 
+function manualAudio() { return Math.max(0, Number(d.value)); }   // slider right: sound later
+function manualVideo() { return Math.max(0, -Number(d.value)); }  // slider left: picture later
 function noteVideoLag(ts) {
-  const lag = performance.now() - ts;
+  const lag = performance.now() - ts - manualVideo();
   videoLag = videoLag == null ? lag : videoLag * 0.9 + lag * 0.1;
   frames++;
 }
@@ -481,13 +485,36 @@ function jpeg(data, ts) {
 async function drawJpeg(data, ts) {
   try {
     const bmp = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
-    if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
-    g.drawImage(bmp, 0, 0);
-    if (bmp.close) bmp.close();
-    noteVideoLag(ts);
+    showFrame(bmp, ts);
   } catch (e) {}
   if (pendingJpeg) { const [p, t] = pendingJpeg; pendingJpeg = null; drawJpeg(p, t); }
   else decoding = false;
+}
+
+// ---------- picture delay (when the sound on this device comes out later than the picture) ----------
+const vq = [];
+let vqRunning = false;
+function videoHold() { return videoDelay + manualVideo(); }
+function drawFrame(f, ts) {
+  const w = f.displayWidth || f.width, h = f.displayHeight || f.height;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  g.drawImage(f, 0, 0, w, h);
+  f.close();
+  noteVideoLag(ts);
+}
+function showFrame(bmp, ts) {
+  const hold = videoHold();
+  if (hold < 5 && !vq.length) { drawFrame(bmp, ts); return; }
+  vq.push({ bmp, ts, due: performance.now() + hold });
+  while (vq.length > 45) vq.shift().bmp.close();
+  if (!vqRunning) { vqRunning = true; requestAnimationFrame(vqTick); }
+}
+function vqTick() {
+  const now = performance.now();
+  let item = null;
+  while (vq.length && vq[0].due <= now) { if (item) item.bmp.close(); item = vq.shift(); }
+  if (item) drawFrame(item.bmp, item.ts);
+  if (vq.length) requestAnimationFrame(vqTick); else vqRunning = false;
 }
 
 function codecFromSps(b) {
@@ -516,11 +543,9 @@ function h264(data, key, ts) {
     try {
       decoder = new VideoDecoder({
         output: f => {
-          if (cv.width !== f.displayWidth || cv.height !== f.displayHeight) { cv.width = f.displayWidth; cv.height = f.displayHeight; }
-          g.drawImage(f, 0, 0, cv.width, cv.height);
           const t = f.timestamp / 1000;
-          f.close();
-          noteVideoLag(t);
+          if (videoHold() < 5 && !vq.length) { drawFrame(f, t); return; }
+          createImageBitmap(f).then(b => showFrame(b, t)).catch(() => {}).finally(() => f.close());   // don't hold the decoder's frames
         },
         error: () => h264Fail(),
       });
@@ -636,11 +661,18 @@ function tick() {
 
   if (sound === 'phone' && showVideo() && live && audioLag != null && videoLag != null) {
     const diff = videoLag - audioLag;   // > 0: the picture shows later than the sound is heard
-    if (Math.abs(diff) > 15) autoDelay = Math.min(1000, Math.max(30, autoDelay + diff * 0.5));
+    if (diff > 15) {            // picture late: first stop holding it back, then delay the sound
+      if (videoDelay > 0) videoDelay = Math.max(0, videoDelay - diff * 0.5);
+      else autoDelay = Math.min(1000, autoDelay + diff * 0.5);
+    } else if (diff < -15) {    // sound late (slow speaker/Bluetooth, common on Android): play sound sooner, else hold the picture
+      if (autoDelay > 30) autoDelay = Math.max(30, autoDelay + diff * 0.5);
+      else videoDelay = Math.min(600, videoDelay - diff * 0.5);
+    }
   } else if (!showVideo()) {
     autoDelay = 80;   // no picture to wait for
+    videoDelay = 0;
   }
-  $('auto').textContent = Math.round(autoDelay) + ' мс';
+  $('auto').textContent = videoDelay > 5 ? 'картинка +' + Math.round(videoDelay) + ' мс' : 'звук +' + Math.round(autoDelay) + ' мс';
 
   const snd = !connected ? 'Звук: підключаюсь…' : (sound === 'phone' ? 'Звук: тут ✅' : 'Звук: на ноутбуці');
   const pic = showVideo() ? (live ? 'Картинка: ' + fps + ' к/с (' + (codec === 'h264' ? 'H.264' : 'JPEG') + ')' : 'Картинка: підключаюсь…') : 'Картинка: вимк.';
