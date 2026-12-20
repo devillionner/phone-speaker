@@ -41,6 +41,7 @@ internal static class Program
         Console.WriteLine($"Беру звук з: {device.FriendlyName}");
         Console.WriteLine("У Мікшері гучності Windows вибери для браузера/плеєра вивід «CABLE Input».\n");
 
+        VirtualScreen.EnableForSession();
         Capture.Start(device);
         WebServer.Start(WebPort);
         PrintWebAddress();
