@@ -24,20 +24,25 @@ internal static class PlayerPage
   body.on.panel #start{display:block;position:fixed;inset:0;z-index:2;max-width:none;
     background:rgba(20,20,20,.95);overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;
     padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}
-  .fab{position:fixed;right:max(12px,env(safe-area-inset-right));z-index:3;display:none;background:rgba(60,60,60,.55);
-    color:#fff;border:0;border-radius:22px;height:44px;min-width:44px;padding:0 10px;font-size:20px;white-space:nowrap}
-  #gear{top:max(12px,env(safe-area-inset-top))}
-  #appsnd{top:calc(max(12px,env(safe-area-inset-top)) + 54px);font-size:18px}
-  body.on #gear{display:block}
-  body.on.hasapp #appsnd{display:block}
-  #fs{top:calc(max(12px,env(safe-area-inset-top)) + 108px)}
-  body.on.canfs #fs{display:block}
-  body.panel #appsnd, body.panel #fs, body.panel #appname{display:none !important}
-  body.on.panel #start{padding-top:76px}
-  #appname{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 162px);
-    z-index:3;display:none;background:rgba(0,0,0,.6);color:#ddd;font-size:13px;padding:4px 8px;border-radius:8px;max-width:60vw;
+  #handle{position:fixed;left:max(2px,calc(env(safe-area-inset-left) + 2px));top:50%;transform:translateY(-50%);
+    width:30px;height:110px;z-index:3;display:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+  #handle::after{content:'';position:absolute;left:11px;top:0;bottom:0;width:5px;border-radius:3px;background:rgba(255,255,255,.32)}
+  body.on #handle{display:block}
+  body.menu #handle::after{background:rgba(255,255,255,.75)}
+  #menu{position:fixed;left:calc(max(2px,env(safe-area-inset-left) + 2px) + 34px);top:50%;transform:translateY(-50%);z-index:3;
+    display:none;flex-direction:column;gap:4px;background:rgba(28,28,28,.94);border:1px solid #3a3a3a;border-radius:16px;padding:6px;max-width:70vw}
+  body.on.menu #menu{display:flex}
+  #menu button{display:none;align-items:center;gap:10px;background:transparent;color:#fff;border:0;font-size:16px;
+    padding:11px 14px;border-radius:11px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #menu button:active{background:rgba(255,255,255,.12)}
+  #menu #mGear{display:flex}
+  body.hasapp #menu #mApp{display:flex}
+  body.canfs #menu #mFs{display:flex}
+  #appname{position:fixed;left:50%;transform:translateX(-50%);top:max(10px,env(safe-area-inset-top));z-index:3;display:none;
+    background:rgba(0,0,0,.7);color:#eee;font-size:14px;padding:6px 12px;border-radius:10px;max-width:70vw;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  body.on.hasapp.showname #appname{display:block}
+  body.on.showname #appname{display:block}
+  body.panel #handle, body.panel #menu, body.panel #appname{display:none !important}
   h2{margin:8px 0 18px}
   .row{margin:18px 0}
   .lbl{font-size:15px;color:#aaa;margin-bottom:6px}
@@ -64,7 +69,7 @@ internal static class PlayerPage
   #paused .sub{margin-top:10px;font-size:15px;color:#bbb}
   @media (orientation: landscape) and (max-height: 560px) {
     #start, body.on.panel #start{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-content:start;max-width:none;
-      padding:12px max(76px, calc((100vw - 800px) / 2)) 12px max(20px, env(safe-area-inset-left), calc((100vw - 800px) / 2))}
+      padding:12px max(24px, env(safe-area-inset-right), calc((100vw - 800px) / 2)) 12px max(24px, env(safe-area-inset-left), calc((100vw - 800px) / 2))}
     body.on #start{display:none}
     #start .full{grid-column:1 / -1}
     h2{margin:2px 0 6px;font-size:22px}
@@ -84,9 +89,12 @@ internal static class PlayerPage
 <body>
 <canvas id="v"></canvas>
 <div id="paused"><div class="t">⏸ Трансляцію зупинено</div><div class="sub">Чекаю, поки PhoneSpeaker на ноутбуці знову запуститься…</div></div>
-<button id="gear" class="fab" aria-label="Налаштування">⚙</button>
-<button id="appsnd" class="fab" aria-label="Звук цього вікна">🔊📱</button>
-<button id="fs" class="fab" aria-label="Повний екран">⛶</button>
+<div id="handle" role="button" aria-label="Меню"></div>
+<div id="menu">
+  <button type="button" id="mGear">⚙&nbsp; Налаштування</button>
+  <button type="button" id="mApp">🔊📱&nbsp; Звук вікна</button>
+  <button type="button" id="mFs">⛶&nbsp; Повний екран</button>
+</div>
 <div id="appname"></div>
 <div id="start">
   <h2 class="full">📺 Екран і звук з ПК</h2>
@@ -129,6 +137,7 @@ internal static class PlayerPage
   <button class="big full" id="done">Готово</button>
   <div class="s full" id="st"></div>
   <p class="h full">Щоб вікно з'явилося тут — перетягни його мишкою за правий край екрана ноутбука.<br>
+  Меню — тонка смужка біля лівого краю (або тап двома пальцями).<br>
   Звук і картинка вирівнюються автоматично; повзунок — якщо хочеш підправити вручну.<br>
   <span id="tip"></span></p>
 </div>
@@ -157,8 +166,20 @@ d.oninput = () => { dv.textContent = d.value; localStorage.setItem('adjust', d.v
 q.onchange = () => { localStorage.setItem('q', q.value); if (started) startVideo(); };
 touch.onchange = () => localStorage.setItem('touch', touch.checked ? '1' : '0');
 show.onchange = () => { localStorage.setItem('show', show.value); sendMode(); if (started) startVideo(); };
-$('gear').onclick = () => document.body.classList.toggle('panel');
 $('done').onclick = () => document.body.classList.remove('panel');
+
+// side handle → small menu (stays clear of the Dynamic Island / notch via the safe-area insets)
+let menuTimer = null;
+function openMenu() {
+  document.body.classList.add('menu');
+  clearTimeout(menuTimer);
+  menuTimer = setTimeout(closeMenu, 5000);
+}
+function closeMenu() { document.body.classList.remove('menu'); clearTimeout(menuTimer); }
+function menuOpen() { return document.body.classList.contains('menu'); }
+$('handle').addEventListener('touchstart', e => { e.preventDefault(); menuOpen() ? closeMenu() : openMenu(); }, { passive: false });
+$('handle').addEventListener('click', () => { if (!('ontouchstart' in window)) (menuOpen() ? closeMenu() : openMenu()); });
+$('mGear').onclick = () => { closeMenu(); document.body.classList.add('panel'); };
 
 function showVideo() { return show.value !== 'none'; }
 
@@ -167,8 +188,9 @@ const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled)
 if (canFs && !/iPhone|iPod/.test(navigator.userAgent)) document.body.classList.add('canfs');
 $('tip').textContent = isIOS
   ? 'Порада: «Поділитися» → «На початковий екран» — тоді відкриватиметься на весь екран. Поверни телефон горизонтально.'
-  : 'Порада: кнопка ⛶ вмикає повний екран.';
-$('fs').onclick = () => {
+  : 'Порада: смужка зліва відкриває меню, там є повний екран.';
+$('mFs').onclick = () => {
+  closeMenu();
   const el = document.documentElement;
   if (document.fullscreenElement || document.webkitFullscreenElement) {
     (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -220,7 +242,7 @@ function showApp(j, announce) {
   const has = !!(j && j.app);
   document.body.classList.toggle('hasapp', has);
   if (!has) return;
-  $('appsnd').textContent = j.onPhone ? '🔊📱' : '🔊💻';
+  $('mApp').textContent = (j.onPhone ? '🔊📱  ' : '🔊💻  ') + j.app + (j.onPhone ? ' — тут' : ' — на ноутбуці');
   $('appname').textContent = j.app + (j.onPhone ? ' — звук тут' : ' — звук на ноутбуці');
   if (announce) {
     document.body.classList.add('showname');
@@ -232,7 +254,8 @@ function pollApp() {
   if (!started || !showVideo() || sound !== 'phone') { document.body.classList.remove('hasapp'); return; }
   fetch(withKey('/api/app')).then(r => r.json()).then(j => showApp(j, false)).catch(() => {});
 }
-$('appsnd').onclick = () => {
+$('mApp').onclick = () => {
+  openMenu();
   fetch(withKey('/api/app/toggle')).then(r => r.json()).then(j => showApp(j, true)).catch(() => {});
 };
 
@@ -271,6 +294,15 @@ $('go').onclick = async () => {
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Екран з ПК', artist: 'PhoneSpeaker' }); } catch (e) {}
   }
   keepAwake();
+  // the edge "Back" swipe (Android, Safari) must not leave the stream: it toggles the menu instead
+  try {
+    history.pushState({ ps: 1 }, '');
+    window.addEventListener('popstate', () => {
+      history.pushState({ ps: 1 }, '');
+      if (document.body.classList.contains('panel')) document.body.classList.remove('panel');
+      else menuOpen() ? closeMenu() : openMenu();
+    });
+  } catch (e) {}
   sendMode();
   connectAudio();
   startVideo();
@@ -431,6 +463,8 @@ cv.addEventListener('touchstart', e => {
   e.preventDefault();
   lastTouch = Date.now();
   if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); tStart = null; return; }
+  if (menuOpen()) { closeMenu(); tStart = null; return; }
+  if (e.touches.length === 2) { tStart = null; clearTimeout(lpTimer); openMenu(); return; }
   if (e.touches.length !== 1) { tStart = null; return; }
   const t = e.touches[0];
   tStart = { x: t.clientX, y: t.clientY };
@@ -458,6 +492,7 @@ cv.addEventListener('touchend', e => {
 // mouse (computers, tablets with a mouse)
 cv.addEventListener('click', e => {
   if (document.body.classList.contains('panel')) { document.body.classList.remove('panel'); return; }
+  if (menuOpen()) { closeMenu(); return; }
   if (Date.now() - lastTouch < 800) return;
   sendInput('click', { x: e.clientX, y: e.clientY });
 });
