@@ -95,7 +95,6 @@ internal static class Program
                 Log.Write("VB-CABLE не знайдено.");
                 return;
             }
-            Setup.WarnIfPublicNetwork();
 
             Watchdog.Start();
             AudioRouting.RecoverSpeakers();

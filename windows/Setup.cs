@@ -66,7 +66,6 @@ internal static class Setup
         bool cable = EnsureVbCable();
         EnsureVirtualDisplay();
         VirtualScreen.EnableDevice();
-        MaybeMakeNetworkPrivate();
         if (!cable) return 2;
         Log.Write("Готово ✅ Це вікно закриється само.");
         return 0;
@@ -114,6 +113,8 @@ for ($i = 0; $i -lt $o.Count; $i++) {
 }
 """;
 
+    private const string FirewallVersion = "2"; // 2 = any network profile, PhoneSpeaker's port only
+
     public static void EnsureFirewall()
     {
         if (FirewallOk()) return;
@@ -123,8 +124,9 @@ for ($i = 0; $i -lt $o.Count; $i++) {
             if (exe.Length == 0) return;
             Run("netsh.exe", "advfirewall firewall delete rule name=\"PhoneSpeaker\"", 10000);
             Run("netsh.exe", "advfirewall firewall add rule name=\"PhoneSpeaker\" dir=in action=allow " +
-                             $"program=\"{exe}\" protocol=TCP localport={WebPort} profile=private enable=yes", 10000);
-            Log.Write("Дозвіл у брандмауері додано (тільки приватні мережі) ✅");
+                             $"program=\"{exe}\" protocol=TCP localport={WebPort} profile=any enable=yes", 10000);
+            Settings.Set("firewall", FirewallVersion);
+            Log.Write("Дозвіл у брандмауері додано (лише для PhoneSpeaker і лише на його порт) ✅");
         }
         catch
         {
@@ -137,6 +139,7 @@ for ($i = 0; $i -lt $o.Count; $i++) {
     {
         try
         {
+            if (Settings.Get("firewall", "") != FirewallVersion) return false;
             var exe = Environment.ProcessPath ?? "";
             var o = Run("netsh.exe", "advfirewall firewall show rule name=\"PhoneSpeaker\" verbose", 10000);
             return exe.Length > 0 && o.Contains(exe, StringComparison.OrdinalIgnoreCase) && o.Contains(WebPort.ToString());
@@ -144,48 +147,6 @@ for ($i = 0; $i -lt $o.Count; $i++) {
         catch
         {
             return true; // can't tell — don't nag
-        }
-    }
-
-    private static List<string> PublicNetworks()
-    {
-        try
-        {
-            var o = Run("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | ForEach-Object { $_.Name }\"",
-                15000);
-            return o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
-        }
-        catch
-        {
-            return new List<string>();
-        }
-    }
-
-    public static void WarnIfPublicNetwork()
-    {
-        var pub = PublicNetworks();
-        if (pub.Count == 0) return;
-        Log.Write($"⚠ Мережа «{string.Join("», «", pub)}» позначена в Windows як публічна — айфон до неї не підключиться. " +
-                  "Якщо це твоя домашня мережа: Налаштування → Мережа та Інтернет → Wi‑Fi → властивості мережі → «Приватна мережа».");
-    }
-
-    private static void MaybeMakeNetworkPrivate()
-    {
-        var pub = PublicNetworks();
-        if (pub.Count == 0) return;
-        foreach (var name in pub)
-        {
-            if (Settings.Get("askedpublic", "") == name) continue;
-            bool yes = Log.Ask($"Мережа «{name}» позначена в Windows як публічна, тому айфон не зможе підключитися.\n\n" +
-                               "Це твоя домашня (довірена) мережа? Зробити її приватною?");
-            Settings.Set("askedpublic", name);
-            if (yes)
-            {
-                var safe = name.Replace("'", "''");
-                Run("powershell.exe", $"-NoProfile -NonInteractive -Command \"Set-NetConnectionProfile -Name '{safe}' -NetworkCategory Private\"", 15000);
-                Log.Write("Мережу зроблено приватною ✅");
-            }
         }
     }
 

@@ -33,7 +33,7 @@ internal static class WindowAudioRouter
             catch (Exception ex)
             {
                 factoryFailed = true;
-                Program.Status("Ця версія Windows не дає перемикати звук окремих програм (" + ex.Message + ") — весь звук піде на айфон.");
+                Program.Status("Ця версія Windows не дає перемикати звук окремих програм (" + ex.Message + ") — весь звук піде на телефон.");
                 return false;
             }
         }
@@ -188,7 +188,7 @@ internal static class WindowAudioRouter
                                 {
                                     factoryFailed = true;
                                     factory = null;
-                                    Program.Status("Windows не дає перемкнути звук окремої програми — переходжу на режим «весь звук на айфон».");
+                                    Program.Status("Windows не дає перемкнути звук окремої програми — переходжу на режим «весь звук на телефон».");
                                     SoundMode.Reapply();
                                     return;
                                 }
@@ -196,7 +196,7 @@ internal static class WindowAudioRouter
                             if (done.Count > 0)
                             {
                                 routed[exe] = done;
-                                if (isNew) Program.Status($"🔊 {Path.GetFileNameWithoutExtension(exe)} → звук на айфоні");
+                                if (isNew) Program.Status($"🔊 {Path.GetFileNameWithoutExtension(exe)} → звук на телефоні");
                             }
                         }
                     }
@@ -568,7 +568,7 @@ internal static class SoundMode
         Program.Status(sound == "laptop"
             ? "Звук: весь на ноутбуці."
             : everything
-                ? "Звук: весь звук ноутбука йде на айфон."
-                : "Звук: програми, чиї вікна на другому екрані, звучать на айфоні; решта — на ноутбуці.");
+                ? "Звук: весь звук ноутбука йде на телефон."
+                : "Звук: програми, чиї вікна на другому екрані, звучать на телефоні; решта — на ноутбуці.");
     }
 }
