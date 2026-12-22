@@ -14,11 +14,20 @@ internal static class WindowAudioRouter
     private static readonly Dictionary<string, HashSet<int>> routed = new(StringComparer.OrdinalIgnoreCase); // exe path → routed pids
     private static IAudioPolicyConfigFactory? factory;
     private static bool factoryFailed;
+    private static bool routingFailed; // Windows refused to switch apps' sound; the factory stays usable for giving it back
+    private static bool closing;
+    private static readonly HashSet<string> pending = new(StringComparer.OrdinalIgnoreCase); // apps still to be given back (were not running)
     private static int failures;
     private static readonly object factoryGate = new();
 
     /// False when this Windows version doesn't allow switching the sound of single apps.
     public static bool EnsureFactory()
+    {
+        lock (factoryGate) if (routingFailed) return false;
+        return HasFactory();
+    }
+
+    private static bool HasFactory()
     {
         lock (factoryGate)
         {
@@ -43,7 +52,8 @@ internal static class WindowAudioRouter
     public static void RecoverLeftovers()
     {
         var list = Settings.Get("routed", "").Split('|', StringSplitOptions.RemoveEmptyEntries);
-        if (list.Length == 0 || !EnsureFactory()) return;
+        if (!HasFactory()) return;
+        ResetCableRoutes();
         foreach (var exe in list)
         {
             foreach (var proc in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
@@ -62,7 +72,7 @@ internal static class WindowAudioRouter
                 catch { /* ignore */ }
             }
         }
-        Settings.Set("routed", "");
+        Settings.Set("routed", string.Join("|", list.Where(e => LivePid(e, 0) == 0))); // closed apps: retried on next start
     }
     private static bool started;
     private static readonly HashSet<string> laptopOverride = new(StringComparer.OrdinalIgnoreCase); // apps on the iPhone screen the user sent back to the laptop
@@ -129,9 +139,58 @@ internal static class WindowAudioRouter
     {
         lock (gate)
         {
-            foreach (var exe in routed.Keys.ToList()) Release(exe);
-            routed.Clear();
-            Settings.Set("routed", "");
+            closing = true; // the loop must not send sound to the phone again while we are exiting
+            ReleaseAll();
+            ResetCableRoutes();
+        }
+    }
+
+    /// Call under gate.
+    private static void ReleaseAll()
+    {
+        foreach (var exe in routed.Keys.ToList())
+        {
+            if (!Release(exe)) pending.Add(exe);
+        }
+        routed.Clear();
+        SaveRouted();
+    }
+
+    private static void SaveRouted() => Settings.Set("routed", string.Join("|", routed.Keys.Union(pending, StringComparer.OrdinalIgnoreCase)));
+
+    /// Gives back every running app whose own output device is still VB-CABLE, including ones we lost track of.
+    private static void ResetCableRoutes()
+    {
+        if (factory == null) return;
+        var cableId = AudioRouting.CableRenderId();
+        if (cableId == null) return;
+        foreach (var proc in Process.GetProcesses())
+        {
+            using (proc)
+            {
+                var id = GetEndpoint(proc.Id);
+                if (id != null && id.Contains(cableId, StringComparison.OrdinalIgnoreCase)) SetEndpoint(proc.Id, null);
+            }
+        }
+    }
+
+    private static string? GetEndpoint(int pid)
+    {
+        if (factory == null || pid == 0) return null;
+        IntPtr h = IntPtr.Zero;
+        try
+        {
+            if (factory.GetPersistedDefaultAudioEndpoint((uint)pid, 0 /*render*/, 1 /*multimedia*/, out h) != 0 || h == IntPtr.Zero) return null;
+            var buffer = WindowsGetStringRawBuffer(h, out var length);
+            return Marshal.PtrToStringUni(buffer, (int)length);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (h != IntPtr.Zero) WindowsDeleteString(h);
         }
     }
 
@@ -144,12 +203,11 @@ internal static class WindowAudioRouter
         }
 
         // Undo routes left over from a previous run that was not closed properly.
-        foreach (var exe in Settings.Get("routed", "").Split('|', StringSplitOptions.RemoveEmptyEntries))
+        lock (gate)
         {
-            var pid = LivePid(exe, 0);
-            if (pid != 0) SetEndpoint(pid, null);
+            pending.UnionWith(Settings.Get("routed", "").Split('|', StringSplitOptions.RemoveEmptyEntries));
+            ResetCableRoutes();
         }
-        Settings.Set("routed", "");
 
         while (true)
         {
@@ -172,6 +230,13 @@ internal static class WindowAudioRouter
 
                 lock (gate)
                 {
+                    if (closing) return;
+                    foreach (var exe in pending.ToList())
+                    {
+                        if (want.ContainsKey(exe)) { pending.Remove(exe); continue; }
+                        var pid = LivePid(exe, 0);
+                        if (pid != 0 && SetEndpoint(pid, null)) pending.Remove(exe);
+                    }
                     if (cableId != null)
                     {
                         foreach (var (exe, windowPid) in want)
@@ -186,8 +251,9 @@ internal static class WindowAudioRouter
                                 if (SetEndpoint(pid, cableId)) { done.Add(pid); failures = 0; }
                                 else if (++failures >= 6)
                                 {
-                                    factoryFailed = true;
-                                    factory = null;
+                                    lock (factoryGate) routingFailed = true;
+                                    if (done.Count > 0) routed[exe] = done;
+                                    ReleaseAll();
                                     Program.Status("Windows не дає перемкнути звук окремої програми — переходжу на режим «весь звук на телефон».");
                                     SoundMode.Reapply();
                                     return;
@@ -202,11 +268,11 @@ internal static class WindowAudioRouter
                     }
                     foreach (var exe in routed.Keys.Where(e => !want.ContainsKey(e)).ToList())
                     {
-                        Release(exe);
+                        if (!Release(exe)) pending.Add(exe);
                         routed.Remove(exe);
                         Program.Status($"🔊 {Path.GetFileNameWithoutExtension(exe)} → звук на ноутбуці");
                     }
-                    Settings.Set("routed", string.Join("|", routed.Keys));
+                    SaveRouted();
                 }
             }
             catch
@@ -217,7 +283,8 @@ internal static class WindowAudioRouter
         }
     }
 
-    private static void Release(string exe)
+    /// false = the app has no running process, so Windows can't be told yet.
+    private static bool Release(string exe)
     {
         bool any = false;
         if (routed.TryGetValue(exe, out var pids))
@@ -230,8 +297,9 @@ internal static class WindowAudioRouter
         if (!any)
         {
             var pid = LivePid(exe, 0);
-            if (pid != 0) SetEndpoint(pid, null);
+            any = pid != 0 && SetEndpoint(pid, null);
         }
+        return any;
     }
 
     /// Folder that holds an app: the package folder for Store apps, otherwise the .exe's folder.
@@ -500,6 +568,7 @@ internal static class WindowAudioRouter
     [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
     [DllImport("combase.dll", CharSet = CharSet.Unicode)] private static extern int WindowsCreateString(string src, uint length, out IntPtr hstring);
     [DllImport("combase.dll")] private static extern int WindowsDeleteString(IntPtr hstring);
+    [DllImport("combase.dll")] private static extern IntPtr WindowsGetStringRawBuffer(IntPtr hstring, out uint length);
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
