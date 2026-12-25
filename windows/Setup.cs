@@ -115,7 +115,7 @@ for ($i = 0; $i -lt $o.Count; $i++) {
 }
 """;
 
-    private const string FirewallVersion = "2"; // 2 = any network profile, PhoneSpeaker's port only
+    private const string FirewallVersion = "3"; // 3 = any network profile, PhoneSpeaker's port + mDNS (phonespeaker.local)
 
     public static void EnsureFirewall()
     {
@@ -127,8 +127,10 @@ for ($i = 0; $i -lt $o.Count; $i++) {
             Run("netsh.exe", "advfirewall firewall delete rule name=\"PhoneSpeaker\"", 10000);
             Run("netsh.exe", "advfirewall firewall add rule name=\"PhoneSpeaker\" dir=in action=allow " +
                              $"program=\"{exe}\" protocol=TCP localport={WebPort} profile=any enable=yes", 10000);
+            Run("netsh.exe", "advfirewall firewall add rule name=\"PhoneSpeaker\" dir=in action=allow " +
+                             $"program=\"{exe}\" protocol=UDP localport={Mdns.Port} remoteip=localsubnet profile=any enable=yes", 10000);
             Settings.Set("firewall", FirewallVersion);
-            Log.Write("Дозвіл у брандмауері додано (лише для PhoneSpeaker і лише на його порт) ✅");
+            Log.Write("Дозвіл у брандмауері додано (лише для PhoneSpeaker і лише на його порти) ✅");
         }
         catch
         {
@@ -136,7 +138,7 @@ for ($i = 0; $i -lt $o.Count; $i++) {
         }
     }
 
-    /// The rule exists for this exe and this port (works without admin rights).
+    /// The rules exist for this exe and these ports (works without admin rights).
     private static bool FirewallOk()
     {
         try
@@ -144,7 +146,8 @@ for ($i = 0; $i -lt $o.Count; $i++) {
             if (Settings.Get("firewall", "") != FirewallVersion) return false;
             var exe = Environment.ProcessPath ?? "";
             var o = Run("netsh.exe", "advfirewall firewall show rule name=\"PhoneSpeaker\" verbose", 10000);
-            return exe.Length > 0 && o.Contains(exe, StringComparison.OrdinalIgnoreCase) && o.Contains(WebPort.ToString());
+            return exe.Length > 0 && o.Contains(exe, StringComparison.OrdinalIgnoreCase) && o.Contains(WebPort.ToString())
+                   && o.Contains(Mdns.Port.ToString());
         }
         catch
         {

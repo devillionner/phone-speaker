@@ -97,6 +97,7 @@ internal static class Program
             AudioRouting.Init();
             Capture.Start(device);
             WebServer.Start(WebPort);
+            Mdns.Start(LocalAddresses, Log.Write);
             Ffmpeg.PrepareInBackground();
 
             var ips = LocalAddresses();
@@ -105,13 +106,16 @@ internal static class Program
                 form.SetState("❌ Ноутбук не підключений до Wi‑Fi. Підключись і запусти PhoneSpeaker знову.");
                 return;
             }
-            var url = $"http://{ips[0]}:{WebPort}/?k={Access.Token}";
+            // The IP changes from time to time, the name does not — so a home-screen icon keeps working.
+            var url = $"http://{Mdns.HostName}:{WebPort}/?k={Access.Token}";
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
             var png = new PngByteQRCode(data).GetGraphic(10);
             var image = Image.FromStream(new MemoryStream(png));
             form.SetQr(url, image);
             form.SetState("✅ Готово");
+            Log.Write($"Якщо пристрій не відкриває {Mdns.HostName} (старий Android, деякі ТВ), заміни в скопійованому посиланні " +
+                      $"{Mdns.HostName} на {ips[0]}.");
             Log.Write("Посилання містить секретний ключ — не пересилай його стороннім.");
         }
         catch (Exception ex)
