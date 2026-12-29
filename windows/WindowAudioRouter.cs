@@ -215,6 +215,8 @@ internal static class WindowAudioRouter
             {
                 MonitorInfo? t;
                 lock (gate) t = target;
+                // Where that screen is now: with the lid closed it is the only one and moves to 0,0.
+                if (t != null) t = Monitors.GetAll().FirstOrDefault(m => m.Device == t.Device);
                 var onScreen = t == null ? new Dictionary<string, int>() : AppsOnMonitor(t);
                 var cableId = AudioRouting.CableRenderId();
                 Dictionary<string, int> want;
