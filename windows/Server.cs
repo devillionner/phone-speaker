@@ -119,7 +119,7 @@ internal static class WebServer
                     string codec = query.TryGetValue("codec", out var cv) ? cv : "jpeg";
                     sink = new QueuedSink(chunk => WriteFrame(stream, chunk), codec == "h264" ? 8 : 2);
                     var videoSink = sink;
-                    new Thread(() => VideoStreamer.Run(videoSink, screen, width, codec)) { IsBackground = true }.Start();
+                    new Thread(() => VideoStreamer.Run(videoSink, screen, width, codec, client.Close)) { IsBackground = true }.Start();
                     Program.Status($"Пристрій ({remote}) дивиться екран {screen + 1} ({codec.ToUpperInvariant()}) ✅");
                 }
                 else

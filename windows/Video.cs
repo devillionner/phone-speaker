@@ -7,7 +7,7 @@ using System.Text;
 
 namespace PhoneSpeaker;
 
-internal sealed record MonitorInfo(int Index, int Left, int Top, int Width, int Height, bool Primary);
+internal sealed record MonitorInfo(int Index, int Left, int Top, int Width, int Height, bool Primary, string Device);
 
 internal static class Monitors
 {
@@ -46,21 +46,21 @@ internal static class Monitors
 
     public static List<MonitorInfo> GetAll()
     {
-        var raw = new List<(int l, int t, int w, int h, bool p)>();
+        var raw = new List<(int l, int t, int w, int h, bool p, string d)>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr h, IntPtr dc, ref RECT r, IntPtr d) =>
         {
             var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>(), szDevice = "" };
             if (GetMonitorInfo(h, ref mi))
             {
                 var rc = mi.rcMonitor;
-                raw.Add((rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top, (mi.dwFlags & 1) != 0));
+                raw.Add((rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top, (mi.dwFlags & 1) != 0, mi.szDevice));
             }
             return true;
         }, IntPtr.Zero);
 
         // Stable order: primary first, then left-to-right.
         return raw.OrderByDescending(m => m.p).ThenBy(m => m.l).ThenBy(m => m.t)
-                  .Select((m, i) => new MonitorInfo(i, m.l, m.t, m.w, m.h, m.p)).ToList();
+                  .Select((m, i) => new MonitorInfo(i, m.l, m.t, m.w, m.h, m.p, m.d)).ToList();
     }
 
     public static string Json()
@@ -82,7 +82,7 @@ internal static class Monitors
 /// Message format: [1 byte type: 0 = JPEG, 1 = H.264 frame, 2 = H.264 keyframe][8 bytes capture time, ms][data]
 internal static class VideoStreamer
 {
-    public static void Run(QueuedSink sink, int screenIndex, int maxWidth, string codec)
+    public static void Run(QueuedSink sink, int screenIndex, int maxWidth, string codec, Action reconnect)
     {
         try
         {
@@ -99,6 +99,9 @@ internal static class VideoStreamer
             var enc = Ffmpeg.Encoder;
             if (codec == "h264" && enc != null) RunH264(sink, m, ow, oh, enc);
             else RunJpeg(sink, m, ow, oh, maxWidth > 1280 ? 75L : 70L);
+
+            // Closing or opening the lid moves the screens around: the phone reconnects and gets the new layout.
+            if (!sink.IsDead && !StillThere(m)) reconnect();
         }
         catch (Exception ex)
         {
@@ -106,6 +109,8 @@ internal static class VideoStreamer
         }
         sink.Kill();
     }
+
+    private static bool StillThere(MonitorInfo m) => Monitors.GetAll().Any(x => x with { Index = m.Index } == m);
 
     public static byte[] Pack(byte type, double ts, byte[] data, int length)
     {
@@ -131,9 +136,15 @@ internal static class VideoStreamer
 
         var clock = Stopwatch.StartNew();
         const double frameMs = 1000.0 / 30;
-        double next = 0;
+        double next = 0, check = 1000;
         while (!sink.IsDead)
         {
+            if (clock.Elapsed.TotalMilliseconds >= check)
+            {
+                if (!StillThere(m)) return;
+                check += 1000;
+            }
+
             double ts;
             try
             {
